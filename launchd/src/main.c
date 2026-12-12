@@ -73,7 +73,6 @@ struct managed_app {
     const struct app_config *config;
     pid_t pid;
     int pidfd;
-    int restart_fd;
     bool running;
     bool recovery_pending;
 };
@@ -517,35 +516,11 @@ static int reap_pidfd(struct managed_app *app)
     return 0;
 }
 
-static void schedule_restart(struct managed_app *app)
-{
-    (void)app;
-    /* Restart decisions are centralized in the 100ms process monitor. */
-    return;
-
-    if (shutting_down || app->restart_fd >= 0) {
-        return;
-    }
-
-    app->restart_fd = create_timer(RESTART_DELAY_MS);
-    if (app->restart_fd < 0) {
-        log_errno("create restart timer", app->config->name);
-        return;
-    }
-
-    if (add_epoll_fd(app->restart_fd) < 0) {
-        log_errno("register restart timer", app->config->name);
-        close(app->restart_fd);
-        app->restart_fd = -1;
-    }
-}
-
 static int start_app(struct managed_app *app)
 {
     int error_pipe[2];
     if (pipe2(error_pipe, O_CLOEXEC) < 0) {
         log_errno("pipe2", app->config->name);
-        schedule_restart(app);
         return -1;
     }
 
@@ -554,7 +529,6 @@ static int start_app(struct managed_app *app)
         log_errno("fork", app->config->name);
         close(error_pipe[0]);
         close(error_pipe[1]);
-        schedule_restart(app);
         return -1;
     }
 
@@ -590,7 +564,6 @@ static int start_app(struct managed_app *app)
         int status;
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
         }
-        schedule_restart(app);
         return -1;
     }
 
@@ -600,7 +573,6 @@ static int start_app(struct managed_app *app)
         int status;
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
         }
-        schedule_restart(app);
         return -1;
     }
 
@@ -612,7 +584,6 @@ static int start_app(struct managed_app *app)
         log_errno("register pidfd", app->config->name);
         kill(pid, SIGKILL);
         reap_pidfd(app);
-        schedule_restart(app);
         return -1;
     }
 
@@ -632,11 +603,6 @@ static void begin_shutdown(void)
 
     for (size_t i = 0; i < app_count; ++i) {
         struct managed_app *app = &managed_apps[i];
-        if (app->restart_fd >= 0) {
-            remove_epoll_fd(app->restart_fd);
-            close(app->restart_fd);
-            app->restart_fd = -1;
-        }
         if (app->running) {
             if (kill(app->pid, SIGTERM) < 0 && errno != ESRCH) {
                 log_errno("send SIGTERM", app->config->name);
@@ -682,24 +648,7 @@ static void handle_child_exit(struct managed_app *app)
 {
     fprintf(stderr, "launchd: %s (pid %ld) exited\n",
             app->config->name, (long)app->pid);
-    if (reap_pidfd(app) == 0 && !shutting_down) schedule_restart(app);
-}
-
-static void handle_restart_timer(struct managed_app *app)
-{
-    uint64_t expirations;
-    ssize_t count = read(app->restart_fd, &expirations, sizeof(expirations));
-    if (count < 0 && errno != EAGAIN && errno != EINTR) {
-        log_errno("read restart timer", app->config->name);
-    }
-
-    remove_epoll_fd(app->restart_fd);
-    close(app->restart_fd);
-    app->restart_fd = -1;
-
-    if (!shutting_down) {
-        start_app(app);
-    }
+    (void)reap_pidfd(app);
 }
 
 static int initialize_signals(void)
@@ -765,7 +714,6 @@ int main(void)
         managed_apps[i].config = app_registry[i];
         managed_apps[i].pid = -1;
         managed_apps[i].pidfd = -1;
-        managed_apps[i].restart_fd = -1;
     }
 
     fprintf(stderr, "launchd: starting (%zu registered application(s))\n",
@@ -825,10 +773,6 @@ int main(void)
                     handle_child_exit(app);
                     break;
                 }
-                if (fd == app->restart_fd && app->restart_fd >= 0) {
-                    handle_restart_timer(app);
-                    break;
-                }
             }
         }
     }
@@ -839,9 +783,6 @@ int main(void)
     for (size_t i = 0; i < app_count; ++i) {
         if (managed_apps[i].pidfd >= 0) {
             close(managed_apps[i].pidfd);
-        }
-        if (managed_apps[i].restart_fd >= 0) {
-            close(managed_apps[i].restart_fd);
         }
     }
 
