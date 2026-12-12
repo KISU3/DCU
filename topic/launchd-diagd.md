@@ -144,3 +144,15 @@ Windows에서 diagd의 TCP 명령을 전송하기 위해 다음 클라이언트 
 - Windows와 Ubuntu 사이에 TCP 포트 연결이 가능해야 하며, 네트워크 방화벽도 해당 연결을 허용해야 한다.
 - 실제 모드에서 서버가 재부팅 권한을 갖고 있으면 이 명령은 Ubuntu 전체 재부팅을 요청한다. BAT의 `REBOOT` 확인은 오발송 방지용 사용자 확인이며 네트워크 인증 수단은 아니다.
 - Windows에서 실제 실행·LAN 통합 검증은 아직 완료되지 않았다.
+
+
+## 12. Windows 클라이언트 테스트용 실행 구성
+
+2026-12-13 Windows 클라이언트 테스트 준비 과정에서 Ubuntu 작업 clone에서 launchd를 실행하고 diagd 기동을 확인했다.
+
+- launchd가 diagd를 시작했고, 두 프로세스가 실행 중임을 확인했다.
+- diagd는 TCP `0.0.0.0:47000`에서 LISTEN한다.
+- Windows 관리 PC의 접속 주소를 `DIAGD_ALLOWED_CLIENT`로 지정해 해당 클라이언트만 허용하도록 실행 환경을 구성했다. 실제 주소는 공개 문서에 기록하지 않는다.
+- 테스트 중 실제 시스템 재부팅을 방지하기 위해 launchd 시작 환경에 `DIAGD_DRY_RUN=1`을 지정했다. 따라서 유효한 ASCII `0` 요청은 reboot syscall 대신 `DRY-RUN` 응답을 반환한다.
+- launchd 로그에서 diagd 시작, listener 활성화 및 dry-run 활성화를 확인했다.
+- 이 상태는 Windows BAT/PowerShell 클라이언트의 TCP 통신 검증용이다. 실제 재부팅 경로 검증은 별도 승인과 안전한 테스트 계획이 필요하다.
