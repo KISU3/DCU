@@ -81,7 +81,7 @@ Ubuntu에서 저장소 루트 기준으로 실행한다.
 
 - 기본 bind 주소: `0.0.0.0` (`DIAGD_BIND_ADDRESS`로 변경)
 - 기본 TCP 포트: `47000` (`DIAGD_PORT`로 변경)
-- `DIAGD_ALLOWED_CLIENT`에 허용할 관리 클라이언트 IPv4 주소를 지정하며, 미설정 시 loopback만 허용
+- `DIAGD_ALLOWED_CLIENT`에 허용할 관리 클라이언트 IPv4 주소를 지정하며, 미설정 시 loopback(`127.0.0.1`)만 허용
 - 클라이언트는 ASCII `0` 한 바이트 전송 후 `shutdown(SHUT_WR)`로 송신 방향을 닫아야 함
 - diagd는 EOF까지 읽은 데이터가 정확히 1바이트 `0`인지 검사하고 3초 수신 타임아웃 적용
 - 응답은 `REBOOTING`, `DRY-RUN`, `INVALID`, `REJECTED` 중 하나
@@ -94,7 +94,7 @@ Ubuntu에서 저장소 루트 기준으로 실행한다.
 
 - `launchd/src/main.c`: 기본 관리 대상 및 sibling 실행 파일 경로 계산
 - `launchd/SPEC.md`: launchd 설계 명세
-- `diagd/src/main.c`: 현재 데몬 골격
+- `diagd/src/main.c`: TCP 명령 수신, 접근 제어, 명령 검증 및 전체 시스템 재부팅 요청
 - `diagd/CMakeLists.txt`: diagd 빌드 및 출력 위치
 - `diagd/spec.md`: diagd 기능 범위와 후속 설계 항목
 - `logs/YYYY-MM-DD.md`: 날짜별 작업·빌드·검증 이력
@@ -112,3 +112,18 @@ Ubuntu에서 저장소 루트 기준으로 실행한다.
 - Ubuntu loopback에서 dry-run TCP 통합 검증을 수행했다. `0` 요청은 `DRY-RUN`, `01` 요청은 `INVALID` 응답을 받았고 로그에서 재부팅 syscall이 생략된 것을 확인했다.
 - 테스트 데몬은 SIGTERM으로 정상 종료했다. 실제 Ubuntu 재부팅 syscall은 호출하지 않았고 운영 launchd/systemd 서비스도 변경하지 않았다.
 - 실제 재부팅 동작은 프로세스에 `CAP_SYS_BOOT` 등 권한이 있어야 한다. 현재 권한 helper/서비스 권한 설정은 미구현이며 IP allow-list는 암호학적 인증이 아니므로 운영 보안 설계가 남아 있다.
+
+
+## 10. 현재 구현 기준 및 미완료 항목
+
+현재 diagd는 TCP 명령 수신부터 Ubuntu 전체 재부팅 syscall 요청까지 구현된 상태다. 다만 실제 재부팅은 권한 및 시스템 영향 때문에 dry-run 검증까지만 수행했다.
+
+- **구현 완료:** IPv4 TCP listener, 단일 클라이언트 IP allow-list, ASCII `0` 단일 바이트 파싱, 잘못된 입력 거부, 3초 수신 타임아웃, `reboot(RB_AUTOBOOT)` 호출 경로, 종료 signal 처리, parser self-test, dry-run 모드.
+- **안전 기본값:** `DIAGD_ALLOWED_CLIENT`가 없으면 loopback만 허용한다. LAN 관리 클라이언트는 환경변수로 명시해야 한다.
+- **검증 완료:** Ubuntu CMake 빌드, parser self-test, loopback TCP dry-run 테스트. 유효한 `0` 요청은 `DRY-RUN`, 잘못된 `01` 요청은 `INVALID` 응답을 반환하는 것을 확인했다. 미설정 allow-list에서 loopback 요청이 성공하는 것도 확인했다.
+- **검증하지 않은 항목:** 실제 시스템 재부팅 실행, 재부팅 권한이 부여된 launchd 운영 환경에서의 end-to-end 동작, Windows 관리 클라이언트에서의 LAN 연결.
+- **권한 과제:** 실제 syscall에는 `CAP_SYS_BOOT` 등 권한이 필요하다. diagd에 과도한 권한을 부여하지 않도록 최소 권한 helper 또는 명시적인 서비스 권한 구성이 필요하다.
+- **보안 과제:** IP allow-list는 네트워크 주소 기반의 기본 필터일 뿐 클라이언트 인증이나 암호화가 아니다. 운영 환경에서는 상호 인증/메시지 인증 및 전송 보호를 추가해야 한다.
+- **운영 범위:** 현재 검증은 별도 작업 clone에서 수행했다. 운영 서비스, systemd 등록 및 부팅 설정은 변경하지 않았다.
+
+실제 재부팅 syscall이 성공했다고 표현하지 않는다. 현재 확인된 것은 해당 syscall을 호출하도록 구현한 코드의 빌드와 dry-run 경로의 통신·검증 결과다.
