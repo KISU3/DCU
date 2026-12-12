@@ -15,8 +15,9 @@ cannot be replayed on a later connection.
 - The key file must be a regular file, not a symlink, owned by the diagd
   effective user, and have no group/other permission bits.
 - The server checks the IPv4 client allow-list in addition to HMAC.
-- The reboot helper is a fixed systemd unit. diagd never runs a shell command
-  and never receives general root privileges.
+- The reboot helper is a fixed systemd unit. diagd never runs a shell command.
+- The daemon runs as a dedicated unprivileged account. Its sudoers rule permits
+  only the fixed reboot-helper unit, not arbitrary commands.
 - The Windows client requires typing `REBOOT` and reads `diagd.key` beside
   the BAT file. Do not commit that key file.
 
@@ -30,53 +31,89 @@ openssl rand -hex 32 > diagd.key
 ```
 
 Securely copy the same file to the Windows BAT directory and to Ubuntu. Do
-not send it over the unauthenticated TCP protocol or commit it to Git.
+not send it over the TCP protocol or commit it to Git. On Windows, restrict
+the file to the current user:
 
-On Ubuntu, replace `DIAGD_USER` with the dedicated account that runs diagd:
-
-```sh
-DIAGD_USER=your-diagd-account
-sudo install -d -m 0750 -o "$DIAGD_USER" -g "$DIAGD_USER" /etc/dcu
-sudo install -m 0400 -o "$DIAGD_USER" -g "$DIAGD_USER" diagd.key /etc/dcu/diagd.key
-sudo install -m 0644 diagd/deploy/dcu-reboot.service /etc/systemd/system/dcu-reboot.service
-sed "s/^DIAGD_USER /$DIAGD_USER /" diagd/deploy/sudoers.dcu-reboot.template > /tmp/dcu-reboot.sudoers
-sudo install -m 0440 /tmp/dcu-reboot.sudoers /etc/sudoers.d/dcu-reboot
-sudo visudo -cf /etc/sudoers.d/dcu-reboot
-sudo systemctl daemon-reload
+```powershell
+icacls .\diagd.key /inheritance:r
+icacls .\diagd.key /grant:r "$($env:USERNAME):(R)"
 ```
 
+## Isolated Ubuntu test service
+
+The test instance uses a separate system account, executable path, service,
+and TCP port (47001). It does not replace the existing launchd/diagd process.
+
+```sh
+getent passwd dcu-diagd >/dev/null || sudo useradd --system --no-create-home --shell /usr/sbin/nologin dcu-diagd
+sudo install -d -o root -g dcu-diagd -m 0750 /etc/dcu
+sudo install -d -o root -g root -m 0755 /usr/local/libexec/dcu
+sudo install -m 0400 -o dcu-diagd -g dcu-diagd diagd.key /etc/dcu/diagd.key
+sudo install -m 0755 -o root -g root diagd/build-auth-test/bin/diagd /usr/local/libexec/dcu/diagd
+sudo install -m 0644 -o root -g root diagd/deploy/dcu-reboot.service /etc/systemd/system/dcu-reboot.service
+sudo install -m 0644 -o root -g root diagd/deploy/dcu-diagd-test.service /etc/systemd/system/dcu-diagd-test.service
+```
+
+Create the root-owned environment file with the actual LAN addresses. Do not
+use wildcard client addresses:
+
+```ini
+DIAGD_BIND_ADDRESS=<ubuntu-lan-ip>
+DIAGD_PORT=47001
+DIAGD_ALLOWED_CLIENT=<trusted-windows-client-ip>
+DIAGD_HMAC_KEY_FILE=/etc/dcu/diagd.key
+DIAGD_DRY_RUN=1
+```
+
+Install it as root-owned and readable by the systemd manager:
+
+```sh
+sudo install -o root -g root -m 0644 /path/to/diagd-test.env /etc/dcu/diagd-test.env
+sed 's/DIAGD_USER/dcu-diagd/' diagd/deploy/sudoers.dcu-reboot.template > /tmp/dcu-reboot.sudoers
+sudo install -o root -g root -m 0440 /tmp/dcu-reboot.sudoers /etc/sudoers.d/dcu-reboot
+sudo visudo -cf /etc/sudoers.d/dcu-reboot
+sudo systemctl daemon-reload
+sudo systemctl start dcu-diagd-test.service
+```
+
+Start with `DIAGD_DRY_RUN=1` and verify the BAT receives
+`AUTHENTICATED-DRY-RUN`. Only when the target addresses, key permissions,
+firewall rule, helper unit, and sudoers rule have been checked should the
+environment file be changed to `DIAGD_DRY_RUN=0` and the test service
+restarted. The BAT then requires the operator to type `REBOOT` before sending
+the authenticated request. The resulting request performs a full Ubuntu
+system reboot.
+
 The sudoers rule permits only the exact command
-`/usr/bin/systemctl start dcu-reboot.service`. The unit itself is root-owned
+`/usr/bin/systemctl start dcu-reboot.service`. The helper unit is root-owned
 and executes only `systemctl reboot --no-wall`. Do not add wildcards or grant
-the diagd process unrestricted sudo access.
+the daemon unrestricted sudo access.
 
-## Build and run
+## Build and verification
 
-A dry-run build is the default:
+The default build is dry-run only:
 
 ```sh
 cmake -S diagd -B diagd/build-test -DDIAGD_ENABLE_REAL_REBOOT=OFF
 cmake --build diagd/build-test --parallel 2
-./launchd/build/diagd --self-test
 ```
 
-For a separately reviewed test deployment, the helper path is compiled only
-when explicitly requested:
+For the isolated test daemon, compile the helper path explicitly:
 
 ```sh
-cmake -S diagd -B diagd/build-real-test -DDIAGD_ENABLE_REAL_REBOOT=ON
-cmake --build diagd/build-real-test --parallel 2
+cmake -S diagd -B diagd/build-auth-test \
+  -DDIAGD_ENABLE_REAL_REBOOT=ON \
+  -DDIAGD_OUTPUT_DIRECTORY="$PWD/diagd/build-auth-test/bin"
+cmake --build diagd/build-auth-test --parallel 2
+./diagd/build-auth-test/bin/diagd --self-test
+python3 diagd/tests/test_protocol.py ./diagd/build-auth-test/bin/diagd
 ```
 
-Even that build remains in dry-run mode unless the runtime environment sets
-`DIAGD_DRY_RUN=0`. Configure the runtime environment with
-`DIAGD_HMAC_KEY_FILE=/etc/dcu/diagd.key`,
-`DIAGD_ALLOWED_CLIENT=<trusted-windows-client-ip>`, and
-`DIAGD_BIND_ADDRESS=<ubuntu-lan-address>`. Restrict TCP port 47000 at the
-host firewall to the trusted Windows client. Do not expose this service to
-the public internet.
+Even the helper-enabled binary defaults to dry-run unless the runtime
+environment explicitly sets `DIAGD_DRY_RUN=0`. Do not expose TCP port 47001
+or 47000 to the public internet. Restrict access to the trusted client at the
+host firewall and retain the IPv4 allow-list.
 
-The deployment commands above are instructions only. They do not alter an
-existing service, install the helper, change sudoers, or reboot the host.
-Before switching a live instance out of dry-run mode, verify the key,
-allow-list, firewall, service unit, and sudoers rule independently.
+The deployment steps are for the isolated test instance only. They do not
+replace, stop, or reconfigure the existing launchd/diagd process. Do not
+enable the test service at boot unless that persistence is separately wanted.
