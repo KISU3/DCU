@@ -205,3 +205,30 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 4. 응답 수신(`REBOOTING`, `DRY-RUN`, `INVALID`, `REJECTED`)
 
 실제 재부팅을 수행하려면 diagd 프로세스에 Linux 시스템 재부팅 권한이 있어야 한다. 현재 구현은 권한 helper를 포함하지 않으며, 권한이 없는 경우 syscall 실패를 로그로 남긴다. 실제 재부팅은 아직 실행 검증하지 않았다.
+
+
+## 14. 인증된 원격 재부팅 및 최소 권한 운영 계획
+
+현재 ASCII 단일 바이트 프로토콜과 IP allow-list는 개발용 프로토타입으로 한정한다. IP 주소 일치나 폐쇄 네트워크라는 사실만으로 재부팅 요청을 인증하지 않는다.
+
+목표 구조:
+- Windows BAT와 diagd 사이에 HMAC-SHA-256 challenge-response를 도입한다.
+- 서버는 OS CSPRNG로 일회성 nonce를 생성하고 짧은 만료시간을 적용한다.
+- MAC은 프로토콜 버전, client ID, nonce 및 고정 명령(reboot)을 모두 포함한다.
+- nonce 재사용, 만료, 잘못된 MAC, 잘못된 프레임은 거부한다. MAC 비교는 constant-time으로 수행한다.
+- 공유 비밀은 Git에 저장하지 않는다. Ubuntu는 root 소유 제한 파일, Windows는 보호된 사용자 자격 증명 저장소를 사용한다. 비밀값과 인증 응답은 로그에 남기지 않는다.
+- IP allow-list는 보조 필터로 유지하며 암호학적 인증을 대체하지 않는다.
+- diagd는 일반 사용자 권한으로 유지한다. CAP_SYS_BOOT를 diagd 또는 launchd에 직접 부여하지 않는다.
+- 시스템 재부팅은 인수가 고정된 단일 목적 helper/service를 통해서만 요청한다. 임의 명령·경로·셸 입력을 helper에 전달하지 않는다.
+- 인증 키, helper 또는 필수 설정이 없거나 검증이 실패하면 fail-closed로 동작한다.
+- 기본 실행 모드는 DRY-RUN이다. 실제 동작은 인증·권한 경계·테스트를 통과한 뒤 별도 운영 승인 절차로 활성화한다.
+
+구현 순서:
+1. 별도 작업 clone에서 인증 프레이밍과 HMAC 검증을 구현한다.
+2. Windows BAT를 challenge-response 규약에 맞춰 함께 변경한다.
+3. nonce 만료·재사용, 잘못된 MAC, IP 거부, 비밀 파일 권한, helper 부재 및 권한 거부 테스트를 추가한다.
+4. 제한된 helper/service 및 설치·검증·복구 스크립트를 구현한다. 설치와 실제 운영 활성화는 분리한다.
+5. Ubuntu에서 빌드와 DRY-RUN 통합 검증을 마친다.
+6. 개발용 장비에서 별도 승인된 실제 재부팅 시험을 진행한다.
+
+현 상태에서는 위 항목이 설계 계획이며 구현 완료가 아니다. 기존 TCP ASCII '0' 프로토콜, IP allow-list 및 DRY-RUN 실행 상태를 인증된 운영 구성으로 간주하지 않는다.
