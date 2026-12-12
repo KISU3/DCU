@@ -166,3 +166,17 @@ Windows 실행 도구의 정식 위치는 `diagd/tools/`이다.
 - `diagd/tools/diagd-reboot.ps1`
 
 두 파일을 같은 폴더에 다운로드한 뒤 BAT를 실행한다. BAT는 동봉된 PowerShell 스크립트를 호출한다. 저장소 루트 `tools/`에도 이전 위치의 사본이 남아 있을 수 있다.
+
+
+## Windows 단일 BAT 클라이언트
+
+Windows 사용 환경에서 별도 PowerShell 파일 경로를 찾지 못하는 실행 오류를 없애기 위해 정식 클라이언트를 단일 BAT 파일로 변경했다.
+
+- 정식 실행 파일은 diagd/tools/diagd-reboot.bat 하나다. 별도 PowerShell 스크립트 파일은 필요하지 않다.
+- BAT가 Windows PowerShell 5.1의 -Command 인라인 코드로 .NET TcpClient를 직접 호출한다. PowerShell 코드는 BAT 내부에 포함되며 파일 경로로 실행하지 않는다.
+- 호스트와 포트 입력은 환경변수로 전달해 명령행 인수의 따옴표 및 한글 사용자 프로필 경로 의존성을 줄였다.
+- 프로토콜은 기존과 동일하게 ASCII 0 1바이트 전송 후 송신 방향 half-close, 서버 응답 수신 순서다.
+- DRY-RUN, REBOOTING, INVALID, REJECTED 응답을 구분한다. 포트 범위와 응답 크기도 검사한다.
+- diagd/tools/diagd-reboot.ps1는 더 이상 필요하지 않아 제거했다.
+- BAT 자체는 실행 시 서버에 실제 재부팅 요청을 보낼 수 있다. 현재 준비된 Ubuntu 테스트 인스턴스는 DIAGD_DRY_RUN=1로 실행 중이므로 정상 요청은 DRY-RUN이어야 한다.
+- GitHub 반영은 완료했으나, Windows PowerShell 5.1에서 새 BAT의 실행 및 LAN 통합 검증은 사용자 테스트가 필요하다.
