@@ -144,7 +144,8 @@ int main(int argc, char **argv)
     const char *port_text = getenv("DIAGD_PORT");
     const char *dry_text = getenv("DIAGD_DRY_RUN");
     unsigned short port = DEFAULT_PORT;
-    bool dry_run = dry_text && strcmp(dry_text, "1") == 0;
+    /* Fail closed: real reboot requires an explicit build-time authorization. */
+    bool dry_run = true;
     struct in_addr parsed;
 
     if (argc == 2 && strcmp(argv[1], "--self-test") == 0) return self_test();
@@ -152,6 +153,18 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: %s [--self-test]\n", argv[0]);
         return EXIT_FAILURE;
     }
+    if (dry_text && strcmp(dry_text, "0") == 0) {
+#ifndef DIAGD_ENABLE_REAL_REBOOT
+        fputs("diagd: real reboot is disabled in this build; refusing DIAGD_DRY_RUN=0\\n", stderr);
+        return EXIT_FAILURE;
+#else
+        dry_run = false;
+#endif
+    } else if (dry_text && strcmp(dry_text, "1") != 0) {
+        fputs("diagd: DIAGD_DRY_RUN must be 0 or 1\\n", stderr);
+        return EXIT_FAILURE;
+    }
+
     if (!bind_ip || !*bind_ip) bind_ip = "0.0.0.0";
     if (!allowed_ip || !*allowed_ip) {
         allowed_ip = "127.0.0.1";
