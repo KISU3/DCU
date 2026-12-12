@@ -328,6 +328,8 @@ static int read_exec_result(int fd, struct child_error *child_error)
     return 1;
 }
 
+static int start_app(struct managed_app *app);
+
 static int open_pidfd(pid_t pid)
 {
     return (int)syscall(SYS_pidfd_open, pid, 0U);
@@ -363,7 +365,10 @@ static int find_app_processes(const struct app_config *config,
 
     errno = 0;
     struct dirent *entry;
-    while ((entry = readdir(dir)) != NULL) {
+    for (;;) {
+        errno = 0;
+        entry = readdir(dir);
+        if (entry == NULL) break;
         char *end = NULL;
         long n = strtol(entry->d_name, &end, 10);
         if (end == entry->d_name || *end != '\0' || n <= 1 ||
@@ -481,26 +486,35 @@ static int create_monitor_timer(void)
     return fd;
 }
 
-static void reap_pidfd(struct managed_app *app)
+static int reap_pidfd(struct managed_app *app)
 {
     siginfo_t info;
     memset(&info, 0, sizeof(info));
-
     if (waitid((idtype_t)P_PIDFD, (id_t)app->pidfd, &info, WEXITED) < 0) {
-        if (errno == EINVAL || errno == ENOSYS || errno == ECHILD) {
+        int saved_errno = errno;
+        if (saved_errno == EINVAL || saved_errno == ENOSYS) {
             int status;
-            while (waitpid(app->pid, &status, 0) < 0 && errno == EINTR) {
+            pid_t result;
+            do { result = waitpid(app->pid, &status, 0); }
+            while (result < 0 && errno == EINTR);
+            if (result != app->pid) {
+                if (result >= 0) errno = ECHILD;
+                log_errno("waitpid fallback", app->config->name);
+                return -1;
             }
         } else {
+            errno = saved_errno;
             log_errno("waitid(P_PIDFD)", app->config->name);
+            return -1;
         }
     }
-
-    app->running = false;
-    app->pid = -1;
-    remove_epoll_fd(app->pidfd);
+    if (remove_epoll_fd(app->pidfd) < 0)
+        log_errno("remove exited pidfd", app->config->name);
     close(app->pidfd);
     app->pidfd = -1;
+    app->pid = -1;
+    app->running = false;
+    return 0;
 }
 
 static void schedule_restart(struct managed_app *app)
@@ -668,11 +682,7 @@ static void handle_child_exit(struct managed_app *app)
 {
     fprintf(stderr, "launchd: %s (pid %ld) exited\n",
             app->config->name, (long)app->pid);
-    reap_pidfd(app);
-
-    if (!shutting_down) {
-        schedule_restart(app);
-    }
+    if (reap_pidfd(app) == 0 && !shutting_down) schedule_restart(app);
 }
 
 static void handle_restart_timer(struct managed_app *app)
