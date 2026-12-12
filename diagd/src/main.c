@@ -193,7 +193,6 @@ static int process_client(int fd, const struct sockaddr_in *peer,
     char nonce_hex[HEX_BYTES + 1];
     char challenge[sizeof("CHALLENGE ") + HEX_BYTES + 1];
     char response[LINE_BYTES];
-    char supplied_hex[HEX_BYTES + 1];
     unsigned char nonce[KEY_BYTES];
     unsigned char expected[EVP_MAX_MD_SIZE];
     unsigned char supplied[KEY_BYTES];
