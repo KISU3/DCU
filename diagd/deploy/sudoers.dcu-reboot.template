@@ -1,0 +1,3 @@
+# Replace DIAGD_USER with the dedicated account running diagd.
+# Keep this rule limited to this one fixed systemd unit.
+DIAGD_USER ALL=(root) NOPASSWD: /usr/bin/systemctl start dcu-reboot.service
