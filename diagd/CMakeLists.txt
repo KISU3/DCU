@@ -15,6 +15,11 @@ option(DIAGD_ENABLE_REAL_REBOOT
     OFF
 )
 
+set(DIAGD_OUTPUT_DIRECTORY
+    "${CMAKE_CURRENT_SOURCE_DIR}/../launchd/build"
+    CACHE PATH "Directory for the diagd executable"
+)
+
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 
 add_executable(diagd
@@ -34,5 +39,5 @@ target_compile_options(diagd PRIVATE
 )
 
 set_target_properties(diagd PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../launchd/build"
+    RUNTIME_OUTPUT_DIRECTORY "${DIAGD_OUTPUT_DIRECTORY}"
 )
