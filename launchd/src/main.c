@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
+#include <dirent.h>
+#include <poll.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -10,6 +12,7 @@
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -22,12 +25,16 @@
 #error "This build requires Linux headers that define SYS_pidfd_open"
 #endif
 
+#ifndef SYS_pidfd_send_signal
+#error "This build requires SYS_pidfd_send_signal"
+#endif
+
 #ifndef P_PIDFD
 #define P_PIDFD 3
 #endif
 
 #define MAX_EVENTS 32
-#define RESTART_DELAY_MS 5000U
+#define MONITOR_INTERVAL_MS 100U
 #define SHUTDOWN_GRACE_MS 5000U
 
 extern char **environ;
@@ -68,6 +75,7 @@ struct managed_app {
     int pidfd;
     int restart_fd;
     bool running;
+    bool recovery_pending;
 };
 
 /* Add configured application definitions to this registry. */
@@ -80,6 +88,7 @@ static size_t app_count;
 static int epoll_fd = -1;
 static int signal_fd = -1;
 static int shutdown_timer_fd = -1;
+static int monitor_timer_fd = -1;
 static struct managed_app *managed_apps;
 static bool shutting_down;
 
@@ -324,6 +333,154 @@ static int open_pidfd(pid_t pid)
     return (int)syscall(SYS_pidfd_open, pid, 0U);
 }
 
+struct process_match { pid_t pid; int pidfd; };
+struct process_matches { struct process_match *items; size_t count; };
+
+static void close_matches(struct process_matches *matches)
+{
+    for (size_t i = 0; i < matches->count; ++i) close(matches->items[i].pidfd);
+    free(matches->items);
+    matches->items = NULL;
+    matches->count = 0U;
+}
+
+static int pidfd_alive(int fd)
+{
+    struct pollfd pfd = { .fd = fd, .events = POLLIN };
+    int rc;
+    do { rc = poll(&pfd, 1U, 0); } while (rc < 0 && errno == EINTR);
+    return rc < 0 ? -1 : (rc == 0 ? 1 : 0);
+}
+
+/* Match exact executable identity, not comm/argv; pidfd prevents PID-reuse kills. */
+static int find_app_processes(const struct app_config *config,
+                              struct process_matches *matches)
+{
+    struct stat target;
+    if (stat(config->path, &target) < 0) return -1;
+    DIR *dir = opendir("/proc");
+    if (dir == NULL) return -1;
+
+    errno = 0;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        char *end = NULL;
+        long n = strtol(entry->d_name, &end, 10);
+        if (end == entry->d_name || *end != '\0' || n <= 1 ||
+            n > INT32_MAX || (pid_t)n == getpid()) continue;
+
+        int pfd = (int)syscall(SYS_pidfd_open, (pid_t)n, 0U);
+        if (pfd < 0) {
+            if (errno == ESRCH) continue;
+            int e = errno; closedir(dir); close_matches(matches); errno = e; return -1;
+        }
+        int alive = pidfd_alive(pfd);
+        if (alive <= 0) {
+            int e = errno; close(pfd);
+            if (alive < 0) { closedir(dir); close_matches(matches); errno = e; return -1; }
+            continue;
+        }
+
+        char link[64];
+        struct stat actual;
+        (void)snprintf(link, sizeof(link), "/proc/%ld/exe", n);
+        if (stat(link, &actual) < 0) {
+            int e = errno; alive = pidfd_alive(pfd); close(pfd);
+            if (alive == 0 || e == ENOENT || e == ESRCH) continue;
+            if (alive < 0 || e == EACCES || e == EPERM) {
+                closedir(dir); close_matches(matches); errno = alive < 0 ? errno : e; return -1;
+            }
+            continue;
+        }
+        alive = pidfd_alive(pfd);
+        if (alive <= 0) {
+            int e = errno; close(pfd);
+            if (alive < 0) { closedir(dir); close_matches(matches); errno = e; return -1; }
+            continue;
+        }
+
+        if (actual.st_dev == target.st_dev && actual.st_ino == target.st_ino) {
+            struct process_match *items =
+                realloc(matches->items, (matches->count + 1U) * sizeof(*items));
+            if (items == NULL) {
+                close(pfd); closedir(dir); close_matches(matches); errno = ENOMEM; return -1;
+            }
+            matches->items = items;
+            items[matches->count].pid = (pid_t)n;
+            items[matches->count].pidfd = pfd;
+            ++matches->count;
+        } else close(pfd);
+        errno = 0;
+    }
+    int e = errno;
+    closedir(dir);
+    if (e != 0) { close_matches(matches); errno = e; return -1; }
+    return 0;
+}
+
+static void kill_matches(struct process_matches *matches, const char *name)
+{
+    for (size_t i = 0; i < matches->count; ++i) {
+        if (syscall(SYS_pidfd_send_signal, matches->items[i].pidfd,
+                    SIGKILL, NULL, 0U) < 0 && errno != ESRCH)
+            log_errno("send SIGKILL to duplicate instance", name);
+    }
+}
+
+static void monitor_apps(void)
+{
+    for (size_t i = 0; i < app_count; ++i) {
+        struct managed_app *app = &managed_apps[i];
+        struct process_matches matches = {0};
+        if (find_app_processes(app->config, &matches) < 0) {
+            log_errno("scan registered application processes", app->config->name);
+            continue; /* Fail closed: never start when process state is uncertain. */
+        }
+
+        if (matches.count > 1U) {
+            fprintf(stderr, "launchd: duplicate %s instances (%zu); killing all\n",
+                    app->config->name, matches.count);
+            app->recovery_pending = true;
+            kill_matches(&matches, app->config->name);
+            close_matches(&matches);
+            continue;
+        }
+
+        if (app->recovery_pending) {
+            if (matches.count != 0U) {
+                kill_matches(&matches, app->config->name);
+                close_matches(&matches);
+                continue;
+            }
+            close_matches(&matches);
+            if (app->running) continue; /* Wait for child reaping before restart. */
+            app->recovery_pending = false;
+            fprintf(stderr, "launchd: %s duplicate recovery; restarting this 100ms cycle\n",
+                    app->config->name);
+            (void)start_app(app);
+            continue;
+        }
+
+        if (matches.count == 0U && !app->running && !shutting_down)
+            (void)start_app(app);
+        /* One existing instance, managed or external: do not create another. */
+        close_matches(&matches);
+    }
+}
+
+static int create_monitor_timer(void)
+{
+    int fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+    if (fd < 0) return -1;
+    struct itimerspec timer = {0};
+    timer.it_value.tv_nsec = (long)MONITOR_INTERVAL_MS * 1000000L;
+    timer.it_interval = timer.it_value;
+    if (timerfd_settime(fd, 0, &timer, NULL) < 0) {
+        int e = errno; close(fd); errno = e; return -1;
+    }
+    return fd;
+}
+
 static void reap_pidfd(struct managed_app *app)
 {
     siginfo_t info;
@@ -348,6 +505,10 @@ static void reap_pidfd(struct managed_app *app)
 
 static void schedule_restart(struct managed_app *app)
 {
+    (void)app;
+    /* Restart decisions are centralized in the 100ms process monitor. */
+    return;
+
     if (shutting_down || app->restart_fd >= 0) {
         return;
     }
@@ -600,8 +761,10 @@ int main(void)
     fprintf(stderr, "launchd: starting (%zu registered application(s))\n",
             (size_t)app_count);
 
-    for (size_t i = 0; i < app_count; ++i) {
-        start_app(&managed_apps[i]);
+    monitor_timer_fd = create_monitor_timer();
+    if (monitor_timer_fd < 0 || add_epoll_fd(monitor_timer_fd) < 0) {
+        log_errno("initialize 100ms monitor timer", NULL);
+        return EXIT_FAILURE;
     }
 
     struct epoll_event events[MAX_EVENTS];
@@ -618,6 +781,13 @@ int main(void)
 
         for (int event_index = 0; event_index < count; ++event_index) {
             int fd = events[event_index].data.fd;
+
+            if (fd == monitor_timer_fd) {
+                uint64_t expirations;
+                (void)read(monitor_timer_fd, &expirations, sizeof(expirations));
+                if (!shutting_down) monitor_apps();
+                continue;
+            }
 
             if (fd == signal_fd) {
                 handle_signal_events();
@@ -666,6 +836,7 @@ int main(void)
     }
 
     free(managed_apps);
+    close(monitor_timer_fd);
     close(signal_fd);
     close(epoll_fd);
     fprintf(stderr, "launchd: stopped\n");
