@@ -180,3 +180,18 @@ Windows 사용 환경에서 별도 PowerShell 파일 경로를 찾지 못하는 
 - diagd/tools/diagd-reboot.ps1는 더 이상 필요하지 않아 제거했다.
 - BAT 자체는 실행 시 서버에 실제 재부팅 요청을 보낼 수 있다. 현재 준비된 Ubuntu 테스트 인스턴스는 DIAGD_DRY_RUN=1로 실행 중이므로 정상 요청은 DRY-RUN이어야 한다.
 - GitHub 반영은 완료했으나, Windows PowerShell 5.1에서 새 BAT의 실행 및 LAN 통합 검증은 사용자 테스트가 필요하다.
+
+
+## Windows 단일 BAT 클라이언트의 현재 기준
+
+정식 Windows 실행 파일은 `diagd/tools/diagd-reboot.bat` 하나다. 별도 `.ps1` 보조 파일을 배포하거나 같은 폴더에 둘 필요가 없다.
+
+- BAT는 Windows PowerShell 5.1의 인라인 `-Command` 코드에서 .NET `TcpClient`를 사용한다.
+- 호스트 주소와 포트는 실행 중 입력받고 환경변수로 PowerShell에 전달한다.
+- TCP 연결 후 ASCII `0` 한 바이트를 전송하고 `Shutdown(Send)`로 송신 방향을 half-close한 뒤 서버 응답을 읽는다.
+- 포트는 1–65535 범위인지 확인하며 응답 크기는 1024바이트로 제한한다.
+- `DRY-RUN`, `REBOOTING`, `INVALID`, `REJECTED`를 구분해 표시한다.
+- 실행 전 사용자에게 재부팅 위험을 알리고 `REBOOT` 확인을 요구한다. 이 확인 절차는 네트워크 인증 수단이 아니다.
+- 과거 실행 오류는 BAT가 별도 PS1 경로를 `-File`로 호출하는 구조에서 발생했다. 이를 인라인 코드로 바꾸고 `diagd/tools/diagd-reboot.ps1`를 삭제했다.
+- 현재 GitHub 반영은 완료됐지만 새 BAT의 Windows PowerShell 5.1 실제 실행 및 Windows→Ubuntu LAN 통합 테스트는 사용자 재시험이 남아 있다. 이를 완료된 검증으로 간주하지 않는다.
+- Ubuntu 테스트 daemon이 `DIAGD_DRY_RUN=1`인 동안 정상 요청의 기대 응답은 `DRY-RUN`이며 실제 reboot syscall은 실행되지 않는다. 실제 재부팅 모드 전환이나 권한 부여는 별도 명시적 승인 없이는 수행하지 않는다.
