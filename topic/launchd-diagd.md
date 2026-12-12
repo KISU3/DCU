@@ -252,3 +252,14 @@ Windows에서 BAT 한 번으로 요청하고 Ubuntu 측은 launchd가 diagd를 �
 - 변경 커밋: `d37f343e24e7ace15e4c124da9fdc59ac8050be0`.
 - 별도 Ubuntu clone에서 CMake 빌드 성공, `diagd --self-test` 통과, `DIAGD_DRY_RUN=0` 시작 거부를 확인했다.
 - HMAC 인증, nonce 만료·재사용 방지, 제한된 권한 helper 및 Windows BAT 프로토콜 교체는 아직 미구현이다. 운영 데몬은 재시작하지 않았고 실제 재부팅도 실행하지 않았다.
+
+
+## 신규 Ubuntu clone 재빌드 및 실행 확인 (2026-12-13)
+
+- 기존 실행 파일을 종료·삭제한 뒤 기존 작업 디렉터리는 보존하고 신규 별도 clone에서 재구성했다.
+- diagd와 launchd를 각각 CMake 구성·빌드했으며 두 실행 파일이 `launchd/build/`에 생성되는 것을 확인했다.
+- diagd parser self-test가 통과했고 기본 빌드에서 `DIAGD_DRY_RUN=0` 시작이 거부되는 fail-closed 동작을 확인했다.
+- launchd 실행 후 로그의 `started diagd`와 프로세스 부모·자식 관계를 확인했다. diagd는 TCP `0.0.0.0:47000`에서 LISTEN한다.
+- 이번 실행은 `DIAGD_DRY_RUN=1`, 허용 클라이언트 미설정(loopback-only)으로 유지한다. 실제 재부팅 syscall은 실행하지 않는다.
+- /proc 접근이 제한된 프로세스는 건너뛰므로 중복 감지 범위가 현재 실행 사용자에게 보이는 프로세스로 한정된다는 기존 제약이 유지된다.
+- 실행 검증은 신규 clone에 한정하며 systemd 유닛 설치나 부팅 자동 시작 설정은 변경하지 않았다.
