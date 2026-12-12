@@ -8,7 +8,7 @@
 - Child process monitoring with `pidfd_open()` and `epoll`.
 - Process startup through `fork()` and `execve()` with a close-on-exec error pipe.
 - Child signal-state, standard-I/O, working-directory, credentials, and file-descriptor setup.
-- Automatic restart after a child exits and graceful daemon shutdown.
+- 100ms process monitoring, duplicate-instance recovery, and graceful daemon shutdown.
 - A C-based application registry; no application is enabled by default.
 
 ## Configure a managed process
@@ -32,11 +32,11 @@ The daemon requires Linux 5.3 or newer with `pidfd_open()` support.
 ./build/launchd
 ```
 
-The daemon starts each registered process. If a managed process exits, `launchd` schedules it for automatic restart using the current provisional fixed 5-second delay. With the default empty registry, the daemon starts without launching child processes.
+The daemon checks registered applications every 100ms and starts an application when no matching process exists. Duplicate instances are terminated together; after their exit is confirmed, one instance is started on a subsequent monitor cycle. With the default empty registry, the daemon starts without launching child processes.
 
 ## Implementation notes
 
-- The restart timer currently uses a **provisional fixed 5-second delay** (`RESTART_DELAY_MS`); the final restart policy remains open for design discussion.
+- Restart decisions are centralized in the 100ms process monitor; retry backoff after repeated startup failures is not implemented.
 - The child setup supports direct `setgid()` and `setuid()` transitions when configured. Supplementary-group initialization and non-root privilege policy remain future work.
 - IPC and runtime configuration-file parsing are not implemented.
 
