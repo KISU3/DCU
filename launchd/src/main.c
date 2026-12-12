@@ -361,6 +361,8 @@ static int find_app_processes(const struct app_config *config,
     if (stat(config->path, &target) < 0) return -1;
     DIR *dir = opendir("/proc");
     if (dir == NULL) return -1;
+    size_t inaccessible = 0U;
+    static bool access_warning_logged;
 
     errno = 0;
     struct dirent *entry;
@@ -376,6 +378,11 @@ static int find_app_processes(const struct app_config *config,
         int pfd = (int)syscall(SYS_pidfd_open, (pid_t)n, 0U);
         if (pfd < 0) {
             if (errno == ESRCH) continue;
+            if (errno == EACCES || errno == EPERM) {
+                ++inaccessible;
+                errno = 0;
+                continue;
+            }
             int e = errno; closedir(dir); close_matches(matches); errno = e; return -1;
         }
         int alive = pidfd_alive(pfd);
@@ -389,10 +396,17 @@ static int find_app_processes(const struct app_config *config,
         struct stat actual;
         (void)snprintf(link, sizeof(link), "/proc/%ld/exe", n);
         if (stat(link, &actual) < 0) {
-            int e = errno; alive = pidfd_alive(pfd); close(pfd);
+            int e = errno;
+            alive = pidfd_alive(pfd);
+            close(pfd);
             if (alive == 0 || e == ENOENT || e == ESRCH) continue;
-            if (alive < 0 || e == EACCES || e == EPERM) {
-                closedir(dir); close_matches(matches); errno = alive < 0 ? errno : e; return -1;
+            if (alive < 0) {
+                closedir(dir); close_matches(matches); return -1;
+            }
+            if (e == EACCES || e == EPERM) {
+                ++inaccessible;
+                errno = 0;
+                continue;
             }
             continue;
         }
@@ -419,6 +433,13 @@ static int find_app_processes(const struct app_config *config,
     int e = errno;
     closedir(dir);
     if (e != 0) { close_matches(matches); errno = e; return -1; }
+    if (inaccessible > 0U && !access_warning_logged) {
+        fprintf(stderr,
+                "launchd: skipped %zu inaccessible process(es) while scanning %s; "
+                "duplicate detection is limited to visible processes\n",
+                inaccessible, config->name);
+        access_warning_logged = true;
+    }
     return 0;
 }
 
