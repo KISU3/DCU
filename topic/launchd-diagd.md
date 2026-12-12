@@ -81,7 +81,7 @@ Ubuntu에서 저장소 루트 기준으로 실행한다.
 
 - 기본 bind 주소: `0.0.0.0` (`DIAGD_BIND_ADDRESS`로 변경)
 - 기본 TCP 포트: `47000` (`DIAGD_PORT`로 변경)
-- `DIAGD_ALLOWED_CLIENT`에 허용할 관리 클라이언트 IPv4 주소를 반드시 지정
+- `DIAGD_ALLOWED_CLIENT`에 허용할 관리 클라이언트 IPv4 주소를 지정하며, 미설정 시 loopback만 허용
 - 클라이언트는 ASCII `0` 한 바이트 전송 후 `shutdown(SHUT_WR)`로 송신 방향을 닫아야 함
 - diagd는 EOF까지 읽은 데이터가 정확히 1바이트 `0`인지 검사하고 3초 수신 타임아웃 적용
 - 응답은 `REBOOTING`, `DRY-RUN`, `INVALID`, `REJECTED` 중 하나
@@ -104,7 +104,7 @@ Ubuntu에서 저장소 루트 기준으로 실행한다.
 
 - `diagd/src/main.c`에 IPv4 TCP 서버와 단일 명령 처리기를 구현했다.
 - 기본 포트는 47000, 기본 bind 주소는 `0.0.0.0`이며 환경변수로 변경할 수 있다.
-- `DIAGD_ALLOWED_CLIENT`에 등록된 단일 IPv4 클라이언트만 요청을 처리한다. 값이 없거나 IPv4 형식이 아니면 서버 시작을 거부한다.
+- `DIAGD_ALLOWED_CLIENT`에 등록된 단일 IPv4 클라이언트만 요청을 처리한다. 값이 없으면 loopback만 허용하는 안전 기본값으로 실행하고, 명시된 값이 잘못된 IPv4 형식이면 서버 시작을 거부한다.
 - 클라이언트는 ASCII `0` 1바이트를 보낸 뒤 TCP 송신 방향을 half-close해야 한다. 서버는 EOF까지 읽고 정확히 1바이트인지 검증하며 3초 수신 타임아웃을 둔다.
 - 유효한 `0` 명령은 `reboot(RB_AUTOBOOT)` syscall로 Ubuntu 시스템 전체 재부팅을 요청한다. 셸 명령 문자열을 실행하지 않는다.
 - `DIAGD_DRY_RUN=1`은 재부팅 syscall을 생략하고 DRY-RUN 응답을 돌려준다. `--self-test`는 유효한 1바이트와 빈 입력·추가 바이트·개행 입력을 구분한다.
