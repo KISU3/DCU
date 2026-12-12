@@ -153,9 +153,11 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     if (!bind_ip || !*bind_ip) bind_ip = "0.0.0.0";
-    if (!allowed_ip || !*allowed_ip ||
-        inet_pton(AF_INET, allowed_ip, &parsed) != 1) {
-        fputs("diagd: configure DIAGD_ALLOWED_CLIENT with the management client's IPv4 address\n", stderr);
+    if (!allowed_ip || !*allowed_ip) {
+        allowed_ip = "127.0.0.1";
+        fputs("diagd: DIAGD_ALLOWED_CLIENT is unset; only loopback clients are allowed\n", stderr);
+    } else if (inet_pton(AF_INET, allowed_ip, &parsed) != 1) {
+        fputs("diagd: DIAGD_ALLOWED_CLIENT must be an IPv4 address\n", stderr);
         return EXIT_FAILURE;
     }
     if (inet_pton(AF_INET, bind_ip, &parsed) != 1 ||
