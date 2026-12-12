@@ -4,6 +4,7 @@
 #include <dirent.h>
 #include <poll.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -77,12 +78,47 @@ struct managed_app {
     bool recovery_pending;
 };
 
-/* Add configured application definitions to this registry. */
+/* launchd and diagd are built into the same directory. */
+static char diagd_path[PATH_MAX];
+static char *const diagd_argv[] = { "diagd", NULL };
+static const struct app_config diagd_config = {
+    .name = "diagd",
+    .path = diagd_path,
+    .argv = diagd_argv
+};
+
 static const struct app_config *const app_registry[] = {
-    NULL
+    &diagd_config
 };
 
 static size_t app_count;
+
+static int resolve_sibling_executable(char *path, size_t path_size,
+                                      const char *name)
+{
+    ssize_t length = readlink("/proc/self/exe", path, path_size - 1U);
+    if (length < 0) return -1;
+    if ((size_t)length >= path_size - 1U) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+
+    path[length] = '\0';
+    char *slash = strrchr(path, '/');
+    if (slash == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    size_t directory_length = (size_t)(slash - path) + 1U;
+    int written = snprintf(path + directory_length,
+                           path_size - directory_length, "%s", name);
+    if (written < 0 || (size_t)written >= path_size - directory_length) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    return 0;
+}
 
 static int epoll_fd = -1;
 static int signal_fd = -1;
@@ -711,7 +747,12 @@ static void handle_signal_events(void)
 
 int main(void)
 {
-    app_count = (sizeof(app_registry) / sizeof(app_registry[0])) - 1U;
+    if (resolve_sibling_executable(diagd_path, sizeof(diagd_path), "diagd") < 0) {
+        log_errno("resolve sibling diagd executable", NULL);
+        return EXIT_FAILURE;
+    }
+
+    app_count = sizeof(app_registry) / sizeof(app_registry[0]);
 
     epoll_fd = epoll_create1(EPOLL_CLOEXEC);
     if (epoll_fd < 0) {
