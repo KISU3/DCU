@@ -156,3 +156,13 @@ Windows에서 diagd의 TCP 명령을 전송하기 위해 다음 클라이언트 
 - 테스트 중 실제 시스템 재부팅을 방지하기 위해 launchd 시작 환경에 `DIAGD_DRY_RUN=1`을 지정했다. 따라서 유효한 ASCII `0` 요청은 reboot syscall 대신 `DRY-RUN` 응답을 반환한다.
 - launchd 로그에서 diagd 시작, listener 활성화 및 dry-run 활성화를 확인했다.
 - 이 상태는 Windows BAT/PowerShell 클라이언트의 TCP 통신 검증용이다. 실제 재부팅 경로 검증은 별도 승인과 안전한 테스트 계획이 필요하다.
+
+
+### Windows 도구의 저장 위치
+
+Windows 실행 도구의 정식 위치는 `diagd/tools/`이다.
+
+- `diagd/tools/diagd-reboot.bat`
+- `diagd/tools/diagd-reboot.ps1`
+
+두 파일을 같은 폴더에 다운로드한 뒤 BAT를 실행한다. BAT는 동봉된 PowerShell 스크립트를 호출한다. 저장소 루트 `tools/`에도 이전 위치의 사본이 남아 있을 수 있다.
