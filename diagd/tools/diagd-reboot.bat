@@ -11,6 +11,7 @@ echo.
 set /p "DIAGD_HOST=Enter Ubuntu host IPv4 address or hostname: "
 if not defined DIAGD_HOST (
     echo [ERROR] Host is required.
+    pause
     exit /b 1
 )
 
@@ -26,12 +27,15 @@ set "DIAGD_CONFIRM="
 set /p "DIAGD_CONFIRM=Type REBOOT to send the command: "
 if /i not "%DIAGD_CONFIRM%"=="REBOOT" (
     echo Cancelled. No command was sent.
+    pause
     exit /b 0
 )
 
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0diagd-reboot.ps1" -HostName "%DIAGD_HOST%" -Port "%DIAGD_PORT%"
+rem Keep user input in environment variables to avoid quoting/Unicode path issues.
+rem All TCP work is performed inline by Windows PowerShell; no PS1 sidecar is required.
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $client=$null; $stream=$null; try { $port=0; if (-not [int]::TryParse($env:DIAGD_PORT,[ref]$port) -or $port -lt 1 -or $port -gt 65535) { throw ('Invalid TCP port: '+$env:DIAGD_PORT) }; Write-Host ('[INFO] Connecting to {0}:{1} ...' -f $env:DIAGD_HOST,$port); $client=[System.Net.Sockets.TcpClient]::new(); $client.ReceiveTimeout=5000; $client.SendTimeout=5000; $client.Connect($env:DIAGD_HOST,$port); $stream=$client.GetStream(); $command=[byte[]](0x30); $stream.Write($command,0,1); $stream.Flush(); $client.Client.Shutdown([System.Net.Sockets.SocketShutdown]::Send); $buffer=New-Object byte[] 256; $response=New-Object System.IO.MemoryStream; while (($count=$stream.Read($buffer,0,$buffer.Length)) -gt 0) { $response.Write($buffer,0,$count); if ($response.Length -gt 1024) { throw 'Response exceeded the 1024-byte safety limit.' } }; $reply=[System.Text.Encoding]::ASCII.GetString($response.ToArray()).Trim(); Write-Host ('[INFO] diagd response: '+$reply); switch ($reply) { 'DRY-RUN' { Write-Host '[OK] Request accepted in dry-run mode. No reboot was performed.'; exit 0 } 'REBOOTING' { Write-Warning 'diagd accepted the reboot request. The remote system may now restart.'; exit 0 } 'INVALID' { throw 'diagd rejected the command format.' } 'REJECTED' { throw 'diagd rejected the client or reboot request.' } default { throw ('Unexpected or empty response from diagd: '+$reply) } } } catch { Write-Host ('[ERROR] '+$_.Exception.Message) -ForegroundColor Red; exit 1 } finally { if ($stream) { $stream.Dispose() }; if ($client) { $client.Dispose() } }";
 set "RESULT=%ERRORLEVEL%"
 echo.
-if not "%RESULT%"=="0" echo [ERROR] Request failed. See message above.
+if not "%RESULT%"=="0" echo [ERROR] Request failed. Check the message above.
 pause
 exit /b %RESULT%
