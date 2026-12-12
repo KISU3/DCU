@@ -28,13 +28,13 @@ ChatGPT
 실제 주소, 계정 및 키 파일명 대신 자리표시자를 사용한다.
 
 ```powershell
-ssh -i "$env:USERPROFILE\\.ssh\\<SSH_PRIVATE_KEY_FILE>" -o IdentitiesOnly=yes <LINUX_USER>@<UBUNTU_HOST>
+ssh -i "$env:USERPROFILE\.ssh\<SSH_PRIVATE_KEY_FILE>" -o IdentitiesOnly=yes <LINUX_USER>@<UBUNTU_HOST>
 ```
 
 원격 명령 실행 예시:
 
 ```powershell
-ssh -i "$env:USERPROFILE\\.ssh\\<SSH_PRIVATE_KEY_FILE>" -o IdentitiesOnly=yes <LINUX_USER>@<UBUNTU_HOST> "hostname && id -un && . /etc/os-release && echo \`$PRETTY_NAME"
+ssh -i "$env:USERPROFILE\.ssh\<SSH_PRIVATE_KEY_FILE>" -o IdentitiesOnly=yes <LINUX_USER>@<UBUNTU_HOST> "hostname && id -un && . /etc/os-release && echo `$PRETTY_NAME"
 ```
 
 ## 접속 검증
