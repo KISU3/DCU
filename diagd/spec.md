@@ -232,3 +232,12 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 6. 개발용 장비에서 별도 승인된 실제 재부팅 시험을 진행한다.
 
 현 상태에서는 위 항목이 설계 계획이며 구현 완료가 아니다. 기존 TCP ASCII '0' 프로토콜, IP allow-list 및 DRY-RUN 실행 상태를 인증된 운영 구성으로 간주하지 않는다.
+
+
+## 15. 실제 재부팅 비활성화 기본값 및 검증
+
+- `diagd/src/main.c`는 기본 실행을 DRY-RUN으로 변경했다. `DIAGD_DRY_RUN` 미설정 또는 `1`이면 재부팅 syscall을 호출하지 않는다.
+- `DIAGD_DRY_RUN=0`은 빌드 시 `DIAGD_ENABLE_REAL_REBOOT`가 명시적으로 정의되지 않은 경우 서버 시작 단계에서 거부한다. 현재 CMake 구성은 해당 매크로를 정의하지 않으므로 기본 빌드에서는 실제 재부팅 경로가 비활성화된다.
+- Windows/Ubuntu 인증 프로토콜과 제한된 권한 helper는 아직 구현되지 않았다. 이 변경은 실제 재부팅 활성화가 아니라 인증·권한 설계가 완료되기 전 우발적인 재부팅을 차단하는 fail-closed 조치다.
+- 별도 Ubuntu 작업 clone에서 CMake 빌드와 `--self-test`를 통과했다. `DIAGD_DRY_RUN=0` 실행이 실제 재부팅 모드 비활성화 메시지로 거부되는 것을 확인했다.
+- 운영 중인 launchd/diagd 프로세스와 기존 작업 clone은 변경하지 않았다. 실제 재부팅은 실행하지 않았다.
