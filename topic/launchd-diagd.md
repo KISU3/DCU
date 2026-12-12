@@ -127,3 +127,20 @@ Ubuntu에서 저장소 루트 기준으로 실행한다.
 - **운영 범위:** 현재 검증은 별도 작업 clone에서 수행했다. 운영 서비스, systemd 등록 및 부팅 설정은 변경하지 않았다.
 
 실제 재부팅 syscall이 성공했다고 표현하지 않는다. 현재 확인된 것은 해당 syscall을 호출하도록 구현한 코드의 빌드와 dry-run 경로의 통신·검증 결과다.
+
+
+## 11. Windows 명령 전송 도구
+
+Windows에서 diagd의 TCP 명령을 전송하기 위해 다음 클라이언트 파일을 저장소의 `tools/`에 둔다.
+
+- `tools/diagd-reboot.bat`: 사용자가 직접 실행하는 BAT 진입점. Ubuntu 호스트 주소와 포트를 입력받고, 명령 전송 전 `REBOOT` 확인을 요구한다.
+- `tools/diagd-reboot.ps1`: .NET `TcpClient`로 diagd에 연결해 ASCII `0` 한 바이트를 전송하고 송신 방향을 half-close한다. diagd 응답을 읽어 dry-run 승인과 실제 재부팅 승인, 잘못된 명령 및 거부 응답을 구분한다.
+
+실행 조건 및 주의사항:
+
+- 두 파일을 같은 `tools/` 디렉터리에 함께 보관해야 한다. BAT는 같은 디렉터리의 PS1을 호출한다.
+- 기본 포트는 47000이며 BAT 실행 중 변경할 수 있다.
+- diagd 측 `DIAGD_ALLOWED_CLIENT`에는 Windows PC가 서버에 접속할 때 사용하는 클라이언트 IPv4 주소가 허용되어야 한다. 서버의 미설정 기본값은 loopback-only이므로 외부 Windows PC 연결은 허용되지 않는다.
+- Windows와 Ubuntu 사이에 TCP 포트 연결이 가능해야 하며, 네트워크 방화벽도 해당 연결을 허용해야 한다.
+- 실제 모드에서 서버가 재부팅 권한을 갖고 있으면 이 명령은 Ubuntu 전체 재부팅을 요청한다. BAT의 `REBOOT` 확인은 오발송 방지용 사용자 확인이며 네트워크 인증 수단은 아니다.
+- Windows에서 실제 실행·LAN 통합 검증은 아직 완료되지 않았다.
