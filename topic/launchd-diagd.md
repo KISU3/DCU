@@ -242,3 +242,13 @@ Windows에서 BAT 한 번으로 요청하고 Ubuntu 측은 launchd가 diagd를 �
 ### 현재 진행 판정
 
 이 절은 보안 설계와 구현 계획이다. HMAC 프로토콜, helper, 설치 스크립트, BAT 변경은 아직 구현되지 않았으며 DRY-RUN 해제·CAP_SYS_BOOT 부여·실제 재부팅은 수행하지 않았다.
+
+
+## diagd fail-closed 기본 동작 보강 (2026-12-13)
+
+- 현재 TCP 단일 바이트 프로토콜은 강한 클라이언트 인증이 없으므로 실제 재부팅 모드가 기본값으로 열리지 않도록 `diagd/src/main.c`를 변경했다.
+- `DIAGD_DRY_RUN` 미설정 시 DRY-RUN으로 동작한다. `DIAGD_DRY_RUN=0`은 빌드 시 `DIAGD_ENABLE_REAL_REBOOT`가 정의되지 않았다면 서버 시작 단계에서 거부한다.
+- 기본 CMake 빌드는 해당 매크로를 정의하지 않는다. 따라서 현재 저장소의 기본 빌드에서 네트워크 요청으로 실제 reboot syscall이 호출되는 경로는 비활성화된다.
+- 변경 커밋: `d37f343e24e7ace15e4c124da9fdc59ac8050be0`.
+- 별도 Ubuntu clone에서 CMake 빌드 성공, `diagd --self-test` 통과, `DIAGD_DRY_RUN=0` 시작 거부를 확인했다.
+- HMAC 인증, nonce 만료·재사용 방지, 제한된 권한 helper 및 Windows BAT 프로토콜 교체는 아직 미구현이다. 운영 데몬은 재시작하지 않았고 실제 재부팅도 실행하지 않았다.
