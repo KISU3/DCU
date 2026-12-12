@@ -36,13 +36,16 @@ diagd의 CMake 출력 디렉터리는 `launchd/build`로 지정한다. launchd�
 
 ## 4. 현재 diagd 구현 범위
 
-현재 diagd는 후속 원격 관리 기능을 개발하기 위한 최소 실행 가능한 데몬 골격이다.
+diagd는 DCU 임베디드 Linux의 원격 리셋 동작을 Ubuntu에서 모사하기 위한 TCP 명령 데몬이다.
 
-- Linux C11 실행 파일
-- GUI 없이 포그라운드 실행
+- Linux C11 실행 파일, GUI 없이 포그라운드 실행
 - SIGTERM 및 SIGINT 수신 시 정상 종료
+- IPv4 TCP 서버로 ASCII `0` 명령 수신
+- 허용된 단일 클라이언트 IPv4 주소와 정확히 1바이트 명령을 검증
+- 유효한 `0` 명령에 Linux `reboot(RB_AUTOBOOT)`를 호출해 Ubuntu 시스템 전체 재부팅 요청
+- `DIAGD_DRY_RUN=1`에서 실제 재부팅 없이 네트워크 요청·파싱·응답 검증 가능
+- `--self-test`로 명령 파서 단위 자체 검사
 - 자체 daemonize 하지 않으며 launchd가 감독
-- 네트워크 수신, 인증, 권한 검증, 재부팅 명령은 아직 구현하지 않음
 
 ## 5. 빌드
 
@@ -72,21 +75,20 @@ Ubuntu에서 저장소 루트 기준으로 실행한다.
 
 검증은 별도 작업 clone의 빌드 산출물을 대상으로 했으며, 운영 서비스 등록이나 시스템 부팅 설정은 변경하지 않았다.
 
-## 7. diagd 원격 관리 기능의 다음 설계
+## 7. diagd TCP reboot 프로토콜 및 보안 한계
 
-사용자와 합의한 초기 사용 시나리오는 Windows PC와 Ubuntu가 동일한 로컬 Wi-Fi 네트워크에 연결된 상태에서 Windows가 Ubuntu의 diagd에 명령을 보내는 것이다.
+현재 구현은 Ethernet LAN 위 일반 TCP/IP 통신이며 raw Ethernet 프레임은 사용하지 않는다.
 
-목표 기능은 인증된 원격 명령을 받아 Ubuntu 시스템 자체를 재부팅하는 것이다. 이를 위해 다음 항목을 별도로 설계해야 한다.
+- 기본 bind 주소: `0.0.0.0` (`DIAGD_BIND_ADDRESS`로 변경)
+- 기본 TCP 포트: `47000` (`DIAGD_PORT`로 변경)
+- `DIAGD_ALLOWED_CLIENT`에 허용할 관리 클라이언트 IPv4 주소를 반드시 지정
+- 클라이언트는 ASCII `0` 한 바이트 전송 후 `shutdown(SHUT_WR)`로 송신 방향을 닫아야 함
+- diagd는 EOF까지 읽은 데이터가 정확히 1바이트 `0`인지 검사하고 3초 수신 타임아웃 적용
+- 응답은 `REBOOTING`, `DRY-RUN`, `INVALID`, `REJECTED` 중 하나
+- `DIAGD_DRY_RUN=1`은 reboot syscall을 비활성화
+- 실제 재부팅은 Linux `reboot(RB_AUTOBOOT)` syscall로 Ubuntu 시스템 전체에 요청
 
-- Windows 측 명령 전송 방식
-- Ubuntu 측 수신 인터페이스 및 통신 프로토콜
-- 클라이언트 인증과 명령 무결성
-- 허용 명령과 입력 검증
-- 재부팅 권한 및 실행 방식
-- 명령 수신·승인·실행 결과 로깅
-- 연결 실패, 중복 요청 및 비정상 종료 처리
-
-같은 로컬 네트워크를 사용한다는 점 외의 포트, 프로토콜, 인증 방식, 권한 모델은 아직 확정하지 않았다. 보안 설계가 확정되기 전에는 네트워크 요청으로 시스템 명령을 실행하지 않는다.
+현재 IP allow-list는 단일 IPv4 주소 비교에 불과하며 암호학적 인증·암호화가 아니다. 운영 환경에 적용하기 전에 상호 인증/메시지 인증과 전송 보호를 추가 검토해야 한다. 실제 reboot syscall에는 `CAP_SYS_BOOT` 등 권한이 필요하고 별도 최소 권한 helper 및 launchd 실행 권한 구성은 아직 미정이다.
 
 ## 8. 관련 파일
 
@@ -96,3 +98,17 @@ Ubuntu에서 저장소 루트 기준으로 실행한다.
 - `diagd/CMakeLists.txt`: diagd 빌드 및 출력 위치
 - `diagd/spec.md`: diagd 기능 범위와 후속 설계 항목
 - `logs/YYYY-MM-DD.md`: 날짜별 작업·빌드·검증 이력
+
+
+## 9. diagd TCP reboot 구현 및 검증 (2026-12-13)
+
+- `diagd/src/main.c`에 IPv4 TCP 서버와 단일 명령 처리기를 구현했다.
+- 기본 포트는 47000, 기본 bind 주소는 `0.0.0.0`이며 환경변수로 변경할 수 있다.
+- `DIAGD_ALLOWED_CLIENT`에 등록된 단일 IPv4 클라이언트만 요청을 처리한다. 값이 없거나 IPv4 형식이 아니면 서버 시작을 거부한다.
+- 클라이언트는 ASCII `0` 1바이트를 보낸 뒤 TCP 송신 방향을 half-close해야 한다. 서버는 EOF까지 읽고 정확히 1바이트인지 검증하며 3초 수신 타임아웃을 둔다.
+- 유효한 `0` 명령은 `reboot(RB_AUTOBOOT)` syscall로 Ubuntu 시스템 전체 재부팅을 요청한다. 셸 명령 문자열을 실행하지 않는다.
+- `DIAGD_DRY_RUN=1`은 재부팅 syscall을 생략하고 DRY-RUN 응답을 돌려준다. `--self-test`는 유효한 1바이트와 빈 입력·추가 바이트·개행 입력을 구분한다.
+- Windows Local Commander → OpenSSH → Ubuntu 작업 clone 경로에서 Git fast-forward pull 및 CMake 빌드에 성공했다. `[100%] Built target diagd`와 parser self-test 통과를 확인했다.
+- Ubuntu loopback에서 dry-run TCP 통합 검증을 수행했다. `0` 요청은 `DRY-RUN`, `01` 요청은 `INVALID` 응답을 받았고 로그에서 재부팅 syscall이 생략된 것을 확인했다.
+- 테스트 데몬은 SIGTERM으로 정상 종료했다. 실제 Ubuntu 재부팅 syscall은 호출하지 않았고 운영 launchd/systemd 서비스도 변경하지 않았다.
+- 실제 재부팅 동작은 프로세스에 `CAP_SYS_BOOT` 등 권한이 있어야 한다. 현재 권한 helper/서비스 권한 설정은 미구현이며 IP allow-list는 암호학적 인증이 아니므로 운영 보안 설계가 남아 있다.
