@@ -140,3 +140,12 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - diagd는 이 기능 브랜치에 HMAC-SHA-256 challenge-response, nonce replay 방지, root 전용 helper relay 및 기본 DRY-RUN 코드가 이미 포함되어 있다. 이는 기존 운영 바이너리에 설치·적용되었다는 뜻은 아니다.
 - Windows SSH 경유 Ubuntu 접속은 이번 확인에서 banner exchange timeout으로 실패했다. 따라서 Ubuntu의 기존 launchd/diagd 프로세스·서비스를 교체하거나 재시작하지 않았고, helper 설치·sudoers 변경·secret provisioning도 수행하지 않았다.
 - 다음 배포 전에는 Ubuntu 접속을 복구한 뒤 새 브랜치에서 CMake 빌드, launchd 프로세스 스캔 테스트, diagd/helper self-test 및 loopback DRY-RUN 통합을 수행한다. 실제 reboot 모드는 계속 비활성 상태로 둔다.
+
+
+## PR 통합 및 HMAC 구현 검증 게이트 (2026-12-13)
+
+- PR #3/#4는 현재 main보다 3개 커밋 뒤처져 있고, PR #5는 23개 커밋 뒤처져 있다. 세 PR이 공통 로그·토픽 파일을 수정하므로 최신 main 기준 문서 통합과 충돌 해소가 필요하다.
+- PR #5 기능 브랜치의 Windows BAT는 자격 증명 파일이 없으면 종료 코드 2로 fail-closed 종료한다. 이는 CMD 진입 및 credential 누락 보호 확인이며 PowerShell DPAPI/HMAC 네트워크 경로 검증을 의미하지 않는다.
+- Ubuntu SSH 접속이 시간 초과되어 PR #5 최신 소스의 Linux 빌드, self-test, HMAC/DRY-RUN 통합 및 launchd 런타임 검증은 아직 수행되지 않았다. WSL도 사용할 수 없는 상태다.
+- helper의 replay 상태 파일 갱신은 현재 truncate 후 in-place write 방식이며, 잘못된 상태 레코드는 파서가 무시한다. 상태 갱신의 원자성 및 손상 감지·fail-closed 처리를 보강하고 테스트하기 전에는 실제 reboot 경로를 활성화하지 않는다.
+- PR #5의 현재 기본 helper 빌드는 `DCU_ENABLE_REAL_REBOOT`를 정의하지 않으므로 DRY-RUN만 수행한다. helper 설치, sudoers 변경, secret provisioning, 운영 서비스 교체 및 실제 재부팅은 검증·승인 전까지 별도 단계로 유지한다.
