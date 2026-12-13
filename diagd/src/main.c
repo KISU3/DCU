@@ -457,6 +457,8 @@ int main(int argc, char **argv)
             bind_address, port);
 
     while (!stopping) {
+        reap_pending_child();
+
         fd_set read_set;
         FD_ZERO(&read_set);
         FD_SET(server_fd, &read_set);
