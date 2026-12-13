@@ -697,3 +697,14 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - `resetreason=1`을 어느 시점에 0으로 초기화할지, 또는 소비 후 파일을 제거할지는 아직 사용자 결정이 없다. 따라서 첫 구현에서는 diagd 시작 시 파일을 삭제하거나 0으로 덮어쓰지 않는다.
 - 다른 재부팅 원인(사용자/OS/전원 장애)과 DCU 요청 재부팅을 구분하는 추가 값·스키마는 현재 요구 범위에 포함하지 않는다.
 - 위 내용은 설계 반영이며 소스 구현·빌드·운영 배포가 완료되었다는 뜻은 아니다.
+
+
+## resetreason 비초기화 정책 및 구현 (2026-12-13)
+
+- 확정 정책: diagd는 시작 시 resetreason 파일을 읽어 메모리에 적재하지만 파일을 삭제하거나 0으로 덮어쓰지 않는다. 파일이 없으면 메모리 기본값 0을 사용한다. 유효한 1\n 또는 0\n 값은 그대로 메모리에 반영한다.
+- 영속 파일 경로는 replay DB의 root 전용 디렉터리와 권한 경계를 분리하기 위해 /var/lib/dcu-resetreason/resetreason으로 확정한다. 디렉터리는 root 소유·비그룹/비월드 쓰기 가능, 파일은 root 소유 mode 0644로 둔다. 값은 비밀이 아닌 단일 상태 코드다.
+- diagd는 시작 시 한 번만 파일을 열어 regular-file/root-owner/쓰기 권한 및 정확한 내용 형식을 확인한다. 심볼릭 링크, 비정규 파일, 잘못된 형식, 읽기 오류는 경고와 메모리 기본값 0으로 처리하며 파일 자체는 수정하지 않는다.
+- 인증된 reboot 요청이 helper에서 검증되고 실제 reboot 빌드 경로에 진입하면, helper가 임시 파일을 같은 디렉터리에 배타적으로 생성하고 1\n을 기록한다. 파일 fsync, atomic rename, 디렉터리 fsync가 모두 성공한 뒤에만 reboot syscall로 진행한다. 저장 실패 시 재부팅을 취소한다.
+- DRY-RUN helper는 reboot syscall 경로에 진입하지 않으므로 resetreason 파일도 쓰지 않는다. 이는 실제 reboot가 수행되지 않는 시험에서 영속 상태를 오염시키지 않기 위함이다.
+- installer가 root 전용 resetreason 디렉터리를 준비한다. 이 작업은 파일 자체를 미리 생성하거나 초기화하지 않는다.
+- 검증 범위는 빌드, diagd self-test, helper의 인증 실패 fail-closed 및 소스의 resetreason 저장 순서 점검이다. 실제 reboot 및 파일 생성 경로는 실행하지 않는다.
