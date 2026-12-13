@@ -483,3 +483,43 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - Latest source changes have not yet been built or runtime-tested because the approved Windows-to-Ubuntu SSH paths currently time out. The Windows Local Commander itself is online.
 - Windows BAT CMD entry, missing-credential fail-closed and cancellation paths were previously checked. PowerShell 5.1 DPAPI unprotect, authenticated network exchange, malformed replay DB, duplicate nonce, concurrent replay updates and helper timeout runtime tests remain outstanding.
 - Helper installation, sudoers modification, secret provisioning, production service replacement and actual reboot were not performed. The existing Ubuntu service remains outside this feature branch and must not be modified as part of build verification.
+
+
+## 22. resetreason 영속 상태 및 초기화 정책 (2026-12-13)
+
+### 목적 및 값의 의미
+
+- resetreason은 diagd가 처리한 시스템 재부팅 요청의 원인을 나타내는 영속 상태 파일이다.
+- 현재 정의된 값은 1이며, reboot 요청을 helper가 인증한 뒤 실제 reboot syscall을 수행하기 직전에 기록한다.
+- 파일 경로는 /var/lib/dcu-resetreason/resetreason이다. replay nonce DB의 root-only 디렉터리와 분리해 diagd가 읽을 수 있도록 한다.
+
+### diagd 시작 동작
+
+- diagd는 프로세스 시작 시 파일을 한 번 읽고 값을 메모리 reset_reason에 보관한다.
+- 유효한 파일 형식은 정확히 0 + LF 또는 1 + LF이다.
+- 파일이 없으면 메모리 기본값 0을 사용한다.
+- 파일이 존재하면 소유자(root), regular-file 여부, 비쓰기 가능 권한 및 정확한 파일 크기/내용을 검사한다.
+- 잘못된 형식, 심볼릭 링크, 메타데이터 오류 또는 읽기 오류는 경고를 남기고 메모리 기본값 0으로 처리한다.
+- **시작 시 resetreason 파일을 생성·삭제·초기화·덮어쓰기하지 않는다.** 기존 파일이 있으면 그대로 유지한다. 메모리에 읽은 값을 보관하고 파일은 변경하지 않는다.
+
+### reboot 요청 기록 순서
+
+1. helper가 HMAC challenge-response, 만료 및 nonce replay 검증을 완료한다.
+2. helper가 실제 reboot compile-time 경로에 진입하면 /var/lib/dcu-resetreason 디렉터리의 root 소유 및 권한을 확인한다.
+3. 같은 디렉터리에 O_EXCL/O_NOFOLLOW 임시 파일을 생성하고 root 소유 mode 0644로 값 1 + LF를 기록한다.
+4. 파일 fsync 후 atomic rename으로 resetreason 파일을 교체하고 디렉터리 fsync를 수행한다.
+5. 모든 기록/동기화 단계가 성공한 경우에만 reboot syscall을 호출한다. 실패하면 reboot를 취소한다.
+
+DRY-RUN helper는 reboot compile-time 경로에 진입하지 않으므로 resetreason 파일을 쓰지 않는다. helper의 실제 reboot 코드는 CMake option DIAGD_HELPER_ENABLE_REAL_REBOOT으로 명시적으로 opt-in하며 기본값은 OFF다. 기본 helper는 reboot syscall 심볼을 포함하지 않는다.
+
+### 권한 및 설치
+
+- 설치 시 /var/lib/dcu-resetreason 디렉터리만 root:root mode 0755로 생성한다.
+- 설치 과정에서 resetreason 파일 자체를 만들거나 초기화하지 않는다.
+- resetreason 값은 비밀이 아닌 상태 코드이며 실제 기록 시 root:root mode 0644로 생성한다.
+
+### 검증 경계
+
+- diagd self-test, 기본 helper의 인증 실패 fail-closed, 기본 helper에서 reboot 심볼이 제외된 점 및 opt-in helper의 컴파일 성공을 확인한다.
+- 운영 배포 후 diagd 시작 로그에서 파일 부재 시 메모리 기본값 0 사용을 확인했다. resetreason 파일이 생성되지 않은 것도 확인했다.
+- DRY-RUN 설정을 유지했으므로 실제 reboot 요청에 따른 파일 기록 및 reboot syscall은 실행하지 않았다. 값 1을 가진 파일의 운영 startup 적재 경로는 아직 별도 테스트하지 않았다.
