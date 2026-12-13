@@ -5,6 +5,7 @@
 #include <openssl/hmac.h>
 #include <openssl/evp.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/random.h>
@@ -83,7 +84,23 @@ int main(void){
  unsigned char secret[32],nonce[32],expected[EVP_MAX_MD_SIZE],supplied[32];unsigned int mlen=0;
  char noncehex[65],auth[256],client[64],machex[129],payload[256];
  if(load_secret(secret)<0){puts("AUTH-FAILED");return 2;}
- if(getrandom(nonce,sizeof(nonce),0)!=(ssize_t)sizeof(nonce)){OPENSSL_cleanse(secret,32);puts("AUTH-FAILED");return 2;}
+ size_t random_bytes = 0;
+ while (random_bytes < sizeof(nonce)) {
+  ssize_t got = getrandom(nonce + random_bytes,
+                          sizeof(nonce) - random_bytes, 0);
+  if (got < 0) {
+   if (errno == EINTR) continue;
+   OPENSSL_cleanse(secret, 32);
+   puts("AUTH-FAILED");
+   return 2;
+  }
+  if (got == 0) {
+   OPENSSL_cleanse(secret, 32);
+   puts("AUTH-FAILED");
+   return 2;
+  }
+  random_bytes += (size_t)got;
+ }
  tohex(nonce,32,noncehex);time_t issued=time(NULL);printf("DCU1 CHALLENGE %ld %s\n",(long)issued,noncehex);fflush(stdout);
  int used=0;
  if(!fgets(auth,sizeof(auth),stdin)||sscanf(auth,"DCU1 AUTH %63s %128s%n",client,machex,&used)!=2||auth[used]!='\n'||auth[used+1]!='\0'||strcmp(client,CLIENT_ID)||strlen(machex)!=64){OPENSSL_cleanse(secret,32);puts("AUTH-FAILED");return 2;}
