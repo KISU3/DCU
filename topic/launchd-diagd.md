@@ -594,3 +594,15 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - 기한 내 회수되지 않은 단일 child PID는 pending 상태로 보관한다. pending child가 살아 있는 동안 새 helper 실행 요청은 `UNAVAILABLE`로 거부해 child가 중첩되지 않도록 한다.
 - listener loop에서 pending child를 주기적으로 회수한다. ECHILD는 이미 child가 회수되었거나 더 이상 wait 대상이 아님을 의미하므로 해당 PID에 추가 kill을 보내지 않는다.
 - 이 코드는 기능 브랜치에 반영되었으나 Ubuntu build/runtime 검증 전이다.
+
+---
+
+## 원격 브랜치 통합 기준 (2026-12-13)
+
+- 여러 기능/문서 브랜치의 변경은 `integration/merge-all-branches-2026-12-13`에서 `origin/main` 기준으로 통합했다. 이 통합 브랜치는 충돌 해결 및 빌드 검증을 위한 별도 작업 브랜치이며, `main` 반영 완료를 의미하지 않는다.
+- 현재 diagd 클라이언트/서버 기준은 `DCU1` HMAC-SHA-256 challenge-response 및 root 전용 helper다. 이전 `DCU-REBOOT-V1` challenge 방식과 ASCII 단일 바이트 `0` 방식은 역사적 구현이다.
+- 기본 CMake 구성은 diagd의 명시적 reboot compile path를 포함할 수 있지만, reboot helper 자체는 `DCU_ENABLE_REAL_REBOOT`가 별도로 정의되지 않는 한 fail-closed DRY-RUN으로 유지한다. 인증 구현과 실제 reboot 권한 활성화는 별개다.
+- 구형 V1 systemd reboot unit/sudoers 템플릿과 V1 protocol probe는 legacy로 표시했다. 현재 helper 설치 스크립트와 혼용하거나 운영 장비에 적용하지 않는다.
+- 현재 확인된 검증: diagd/helper 및 launchd 빌드, diagd protocol self-test, helper의 인증 정보 누락 fail-closed, 기본 helper의 reboot 심볼 부재, 셸 스크립트 구문 검사.
+- 미완료 검증: 유효 HMAC end-to-end 및 replay 경합/손상 테스트, helper timeout 런타임, Windows DPAPI/PowerShell 5.1, 실제 운영 provisioning 및 실제 reboot.
+- 통합 작업 중 운영 서비스, sudoers, secret, capability, 방화벽 또는 기존 빌드 디렉터리를 변경하지 않았다.
