@@ -613,3 +613,52 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - 기준 merge commit은 `6bc71f4a6c18f7fa0a0c5a16781ad9df340b268b`이다.
 - Ubuntu의 기존 main 작업 복제본도 `git pull --ff-only origin main`으로 해당 커밋까지 동기화되었다.
 - pull 과정에서 기존 미추적 `launchd/build/` 산출물은 보존했다.
+
+
+## 2026-12-13 main 통합 소스 빌드 및 Ubuntu 운영 배포 점검
+
+### 기준 소스 및 작업 경로
+
+- GitHub main의 기준 커밋은 9d27e9169466af4092f1815a3d981043ed5535eb이다. 이 커밋은 통합 merge commit 6bc71f4 이후 날짜별 문서 기록을 추가한 main HEAD다.
+- Ubuntu의 기존 DCU 작업 복제본도 HEAD와 origin/main이 동일한 9d27e916을 가리키는 것을 확인했다.
+- 원격 접속은 ChatGPT → DeskMCP → Windows OpenSSH → Ubuntu SSH 경로를 사용했다. 과거 성공 이력의 SSH 대상·계정과 기존 키를 참조했으며 호스트 키 검증을 유지했다. 실제 주소·계정·호스트명·키 파일 경로는 공개 문서에 기록하지 않는다.
+- 기존 작업 디렉터리와 추적되지 않는 launchd/build 산출물은 보존했다. main 소스는 임시 추출 디렉터리에서 사용했고 빌드 디렉터리도 별도로 만들었다.
+
+### main 소스 빌드 및 테스트 결과
+
+- launchd CMake Release 구성 및 빌드 성공.
+- diagd CMake Release 구성 및 빌드 성공. DIAGD_ENABLE_REAL_REBOOT=ON으로 compile path를 포함해 빌드했으나, 이것은 런타임 재부팅 허용이나 운영 권한 부여를 뜻하지 않는다.
+- reboot helper 빌드 성공.
+- diagd --self-test 통과.
+- helper에 인증 입력 없이 EOF를 전달했을 때 AUTH-FAILED, 종료 코드 2를 확인해 fail-closed 동작을 검증했다.
+- 기본 helper 바이너리에서 실제 reboot 심볼이 포함되지 않은 것을 확인했다. 따라서 이번 빌드 산출물은 실제 reboot helper가 활성화된 운영 산출물이 아니다.
+- 빌드·테스트는 main 소스에 대한 별도 임시 작업 영역에서 수행했다. 운영 바이너리 설치, 서비스 재시작, 실제 재부팅은 수행하지 않았다.
+- launchd 컴파일에서 read() 반환값 관련 경고 2건이 있었으나 빌드 자체는 성공했다. 경고는 후속 코드 품질 점검 대상으로 남긴다.
+
+### Ubuntu 운영 서비스의 관찰 상태
+
+- 읽기 전용 상태 확인에서 dcu-launchd.service는 enabled 및 active였다.
+- 운영 서비스의 실행 파일 배치 기준은 /usr/local/libexec/dcu-launchd/ 아래의 launchd와 diagd 동일 디렉터리 구조다.
+- systemd 서비스에는 NoNewPrivileges=true 및 DIAGD_DRY_RUN=1이 설정된 것으로 확인된 기존 상태가 있다.
+- 운영 바이너리 디렉터리 접근은 일반 계정 권한으로 제한되어 있었다.
+- reboot helper, 해당 helper만 허용하는 sudoers 규칙, root 전용 secret/replay 상태 provisioning이 운영 경로에 설치되어 있지 않은 상태를 이전 점검과 이번 점검 맥락에서 확인했다. 관리자 비대화형 인증도 성공하지 않았다.
+- NoNewPrivileges=true와 sudo 기반 helper 실행 방식은 함께 검증해야 한다. systemd 권한 경계와 helper 설치를 확인하지 않은 채 실행 파일만 교체하면 새 diagd의 인증·helper 호출이 실패할 수 있다.
+
+### 현재 판정 및 후속 작업
+
+| 항목 | 상태 |
+|---|---|
+| main 소스 기준 확인 | 완료 |
+| Ubuntu 작업 복제본 main 동기화 확인 | 완료 |
+| launchd 빌드 | 성공 |
+| diagd 빌드 | 성공 |
+| helper 빌드 | 성공 |
+| diagd self-test | 통과 |
+| helper fail-closed 검사 | 통과 |
+| 운영 launchd/diagd 백업 및 교체 | 미실행 |
+| helper/sudoers/secret provisioning | 미실행 |
+| systemd 권한 모델 조정 | 미실행 |
+| 운영 서비스 재시작 및 프로세스 검증 | 미실행 |
+| 실제 재부팅 | 미실행 |
+
+운영 배포는 관리자 인증 및 권한 모델 확인 후 별도 단계로 수행한다. 기존 운영 바이너리 백업과 checksum 기록을 먼저 하고, helper·secret·replay 상태의 소유권/권한, sudoers 검증, systemd NoNewPrivileges 호환성을 확인한 뒤에만 바이너리 교체를 진행한다. 기본 DRY-RUN은 유지하며 실제 재부팅은 별도 명시 요청 없이는 수행하지 않는다.
