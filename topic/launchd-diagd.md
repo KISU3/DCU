@@ -128,3 +128,15 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - 최초 등록 BAT는 Ubuntu secret provisioning을 수행할 수 있으므로 실행하지 않았다.
 
 **현재 판정:** Windows BAT의 CMD 진입, credential 누락 보호, 사용자 취소 흐름만 검증됨. PowerShell 5.1/DPAPI/HMAC handshake, Ubuntu 통합 및 실제 reboot는 미검증.
+
+
+## 11. launchd 프로세스 탐색 오류 분리 및 diagd 인증 브랜치 정리 (2026-12-13)
+
+- launchd의 관리 대상은 정적 `app_registry`에 등록된 앱으로 한정한다. 현재 기본 등록 앱은 같은 디렉터리의 `diagd`다.
+- 개별 PID의 `pidfd_open` 또는 `/proc/<pid>/exe` 접근이 `EACCES/EPERM`이면 해당 PID만 후보에서 제외하고 나머지를 계속 검사한다.
+- PID 소멸(`ESRCH/ENOENT`)은 탐색 중 경쟁 상태로 건너뛴다. 반면 앱 실행 파일 자체의 `stat` 실패, `/proc` 열거 실패, 예상하지 못한 프로세스 조회 오류는 불완전한 탐색으로 취급해 해당 앱의 시작·복구를 보류한다.
+- 오류가 발생한 경우 열린 pidfd와 검색 결과를 정리하고 원래 errno를 보존한다. 이름(comm/argv)으로 판정하거나 미등록 프로세스에 신호를 보내지 않는다.
+- 구현 커밋: `957349000a5348a6ec3a4a4bdddce8c0370cc5b2`; 명세 동기화 커밋: `6c61c1bfc063a5d71e94663bbea04f75006b42ff`.
+- diagd는 이 기능 브랜치에 HMAC-SHA-256 challenge-response, nonce replay 방지, root 전용 helper relay 및 기본 DRY-RUN 코드가 이미 포함되어 있다. 이는 기존 운영 바이너리에 설치·적용되었다는 뜻은 아니다.
+- Windows SSH 경유 Ubuntu 접속은 이번 확인에서 banner exchange timeout으로 실패했다. 따라서 Ubuntu의 기존 launchd/diagd 프로세스·서비스를 교체하거나 재시작하지 않았고, helper 설치·sudoers 변경·secret provisioning도 수행하지 않았다.
+- 다음 배포 전에는 Ubuntu 접속을 복구한 뒤 새 브랜치에서 CMake 빌드, launchd 프로세스 스캔 테스트, diagd/helper self-test 및 loopback DRY-RUN 통합을 수행한다. 실제 reboot 모드는 계속 비활성 상태로 둔다.
