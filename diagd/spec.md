@@ -241,3 +241,46 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - Windows/Ubuntu 인증 프로토콜과 제한된 권한 helper는 아직 구현되지 않았다. 이 변경은 실제 재부팅 활성화가 아니라 인증·권한 설계가 완료되기 전 우발적인 재부팅을 차단하는 fail-closed 조치다.
 - 별도 Ubuntu 작업 clone에서 CMake 빌드와 `--self-test`를 통과했다. `DIAGD_DRY_RUN=0` 실행이 실제 재부팅 모드 비활성화 메시지로 거부되는 것을 확인했다.
 - 운영 중인 launchd/diagd 프로세스와 기존 작업 clone은 변경하지 않았다. 실제 재부팅은 실행하지 않았다.
+
+
+## 16. 확정된 인증 프로토콜 및 최소 권한 경계 설계 (2026-12-13)
+
+사용자는 최초 설치 시 Ubuntu 관리자 인증을 한 번 수행해 클라이언트 자격 증명을 등록하고, 이후에는 Windows BAT만 실행하는 운영 흐름을 승인했다. 아래는 구현을 위한 확정 설계이며, 소스 구현·설치·검증이 완료되었다는 뜻은 아니다.
+
+### 인증 프로토콜
+
+- TCP 연결 후 클라이언트가 `DCU1 HELLO\n`을 보낸다.
+- 서버는 OS CSPRNG로 생성한 256-bit nonce와 서버 발급 Unix timestamp를 `DCU1 CHALLENGE <issued_at> <nonce_hex>\n` 형식으로 반환한다.
+- 클라이언트는 DPAPI로 보호된 client ID와 256-bit 공유 비밀을 사용해 다음 canonical UTF-8 payload의 HMAC-SHA-256을 계산한다: `DCU1\n<client_id>\n<issued_at>\n<nonce_hex>\nreboot\n`.
+- 클라이언트는 `DCU1 AUTH <client_id> <mac_hex>\n`을 전송한다. 프레임 길이, 필드 수, hex 길이, client ID 문자 집합을 엄격히 검증한다.
+- 서버는 연결별로 한 번만 AUTH를 받고, 30초가 지난 challenge는 거부한다. MAC 및 nonce 원문은 로그에 기록하지 않는다.
+- IP allow-list는 인증 전 연결을 줄이는 보조 필터로 유지한다. IP 일치만으로 인증된 것으로 처리하지 않는다.
+
+### root 전용 비밀과 helper 경계
+
+- 네트워크 데몬 `diagd`는 일반 전용 계정으로 실행하며 HMAC 비밀 파일을 직접 읽지 않는다.
+- HMAC 비밀은 Ubuntu의 root 소유 mode 0600 파일에 보관한다.
+- diagd는 고정 경로의 단일 목적 helper만 인수 없이 호출한다. helper는 stdin의 고정 형식 인증 자료만 읽으며 임의 경로·명령·셸 입력을 받지 않는다.
+- helper는 root 전용 비밀을 읽고 HMAC-SHA-256을 검증하며, constant-time MAC 비교를 사용한다. client ID, timestamp, nonce, 명령 및 프로토콜 버전이 모두 MAC에 결합되어야 한다.
+- helper는 root 소유의 제한된 replay 상태를 잠금과 원자적 갱신으로 관리해 이미 사용된 nonce를 거부한다. 만료된 nonce만 정리하고 저장량 상한을 둔다.
+- helper는 인증 성공 후에도 기본 DRY-RUN이면 reboot syscall을 호출하지 않는다. 실제 재부팅 경로는 별도 빌드/설치 및 명시적 운영 승인 전까지 비활성화한다.
+- sudoers 또는 동등한 권한 위임은 전용 diagd 계정이 고정 helper를 인수 없이 실행하는 한 가지 동작만 허용한다. diagd/launchd 자체에 root, CAP_SYS_BOOT 또는 광범위한 sudo 권한을 부여하지 않는다.
+- helper, 비밀 파일, replay 상태, sudoers 규칙은 root 소유와 최소 접근 권한을 검사하며 설치 실패 시 fail-closed로 중단한다.
+
+### Windows 최초 등록 및 반복 실행
+
+- 최초 등록 BAT는 Windows CSPRNG로 공유 비밀을 생성하고 DPAPI CurrentUser로 보호해 저장한다.
+- 등록 중 공유 비밀은 SSH/SCP 암호화 전송만 사용한다. 비밀을 명령행 인수, 셸 명령 문자열, Git, 로그 또는 콘솔에 출력하지 않는다. 임시 평문 파일은 최소 권한으로 생성하고 성공·실패 모두 정리한다.
+- Ubuntu 측 root 설치 단계에서 secret을 root 소유 mode 0600으로 설치하고 helper·sudoers·replay 디렉터리를 설정한다. 이 관리자 인증은 최초 등록/설치 때만 필요하다.
+- 이후 reboot BAT는 DPAPI 자격 증명을 읽어 challenge-response를 수행하고, 실행 전 대상 및 재부팅 확인을 표시한다. 별도 PS1 파일 없이 단일 BAT로 동작한다.
+- 키 재등록·폐기 및 Windows 프로필 변경 시의 복구 절차를 문서화한다.
+
+### 구현 및 검증 순서
+
+1. 별도 기능 브랜치에서 프로토콜 공통 규약, helper, diagd 연동, Windows 최초 등록/실행 BAT를 함께 구현한다.
+2. 인증 성공/실패, MAC 변조, client ID 불일치, 만료, nonce 재사용, 잘못된 프레임, rate limit, secret 권한, helper 부재 및 권한 거부를 검증한다.
+3. Ubuntu 별도 작업 clone에서 기본 DRY-RUN 빌드와 loopback/LAN 통합 검증을 수행한다.
+4. 설치·등록 자동화는 별도 검토 후 실행한다. 운영 launchd/diagd를 임의로 중단하거나 교체하지 않는다.
+5. 실제 reboot 활성화와 실제 재부팅 시험은 위 검증 완료 후 별도 승인 없이는 수행하지 않는다.
+
+현재 시점의 구현 상태는 기존 ASCII `0` 프로토콜이며, 위 challenge-response/helper 구조는 아직 구현 전이다.
