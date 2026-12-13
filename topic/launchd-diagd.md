@@ -285,3 +285,7 @@ Windows에서 BAT 한 번으로 요청하고 Ubuntu 측은 launchd가 diagd를 �
 - `DIAGD_ENABLE_REAL_REBOOT=ON` 명시적 빌드도 성공했고 parser self-test가 통과했다.
 - 이 단계는 컴파일과 파서 자체 검사까지만 완료했다. 실제 reboot syscall 경로를 호출하지 않았고 capability도 부여하지 않았다.
 - TCP dry-run 통합 테스트는 Local Commander 실행 승인 대기 상태로 미수행이다.
+
+### TCP DRY-RUN 통합 검증
+
+기존 서비스가 기본 포트 47000을 사용 중이어서 이를 건드리지 않고, 실험 브랜치의 별도 테스트 프로세스를 loopback/47002로 실행했다. ASCII `0`은 `DRY-RUN`, `01`은 `INVALID` 응답을 반환했고 로그에서 reboot syscall이 생략된 것을 확인했다. 테스트 프로세스는 종료했으며 운영 서비스와 실제 재부팅 경로는 변경하지 않았다.
