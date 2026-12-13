@@ -760,3 +760,14 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 
 
 - 2026-12-14 후속 수정: PowerShell 문자열 리터럴을 double-quoted 형태로 통일하고 SSH 원격 명령의 셸 변수 확장을 제거해 quoting 복잡도를 더 낮췄다. Ubuntu setter 성공 뒤 임시 업로드 파일을 삭제하는 `&&` 체인을 사용한다. Windows PowerShell 5.1에서 실기동 검증하기 전까지 검증 완료로 간주하지 않는다.
+
+
+## 2026-12-14 credential 등록 후 helper challenge 점검
+
+- 사용자 실행 결과에서 Ubuntu secret setter의 성공 메시지와 Windows DPAPI CurrentUser 저장 완료 메시지를 확인했다. Windows DPAPI 파일도 존재하며 파일 크기는 262바이트다. secret 원문은 열거나 출력하지 않았다.
+- Windows에서 diagd listener에 `DCU1 HELLO`를 보내는 비재부팅 네트워크 점검을 수행했다. 기대한 `DCU1 CHALLENGE` 대신 최초 응답 `AUTH-FAILED`를 받았다.
+- 현재 diagd 구현은 helper가 challenge를 반환하지 못했거나 helper 실행/응답 대기 단계에서 실패하면 클라이언트에 `AUTH-FAILED`를 반환한다. 가능한 원인은 secret 파일 로딩/메타데이터, sudoers/helper 실행 권한, 설치된 helper 경로 또는 helper 프로세스 오류다. 현재 관찰만으로 하나의 원인을 확정하지 않는다.
+- 유효 HMAC은 전송하지 않았고 reboot 요청은 인증되지 않았다. 따라서 resetreason 파일 기록이나 reboot syscall은 발생하지 않았다.
+- 등록 BAT 성공 메시지는 setter의 credential 교체 완료를 보여주지만, helper가 해당 secret을 읽을 수 있는지 또는 diagd에서 helper 실행이 가능한지까지 보장하지 않는다.
+- 후속 점검은 Ubuntu journal에서 sudo/helper 실행 오류를 확인하고, `/etc/dcu/diagd.key`의 root 소유·0600·32-byte 조건, helper의 root 소유·실행 권한, sudoers의 helper-only 규칙, systemd `NoNewPrivileges` 및 서비스 계정의 실제 권한을 읽기 전용으로 대조한다.
+- 비대화형 SSH 점검은 공개키/비밀번호 인증 거부로 실패했다. Ubuntu 관리자 비밀번호를 채팅으로 요청하거나 기록하지 않는다. 사용자가 로컬 SSH 터미널에서 직접 인증할 수 있는 절차가 필요하면 읽기 전용 진단 명령을 제공한다.
