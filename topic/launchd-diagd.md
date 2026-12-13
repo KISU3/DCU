@@ -163,3 +163,13 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - 기존 replay DB는 regular file, 기대 소유자, 제한된 mode, 단일 hard link, 크기 상한을 검증한다. 기록 한 줄이라도 형식이 잘못되거나 잘린 경우 조용히 건너뛰지 않고 인증을 fail-closed 처리한다. 유효한 TTL 이내 nonce만 유지하고 동일 nonce 재사용은 거부한다.
 - diagd의 helper subprocess는 별도 process group에서 실행하고, challenge/result pipe read 및 child exit를 monotonic deadline으로 제한한다. timeout 시 process group을 종료하고 child를 회수하며, 단일 accept loop가 helper 정지로 무기한 멈추지 않도록 한다.
 - 위 항목은 검토 및 구현 요구사항이다. Local Commander 코드 변경 요청의 결과가 unknown으로 끝나 실제 파일 반영 여부가 확인되지 않았으므로 현재 구현 완료로 간주하지 않는다. 새 작업 복제본의 diff 확인 후 구현·빌드·DRY-RUN 검증을 진행한다.
+
+
+## 12. Replay 상태 원자성 및 helper 실행 시간 제한 보강 (2026-12-13)
+
+- 기존 replay DB 갱신은 파일을 먼저 truncate한 뒤 다시 기록하는 방식이어서 기록 도중 프로세스 종료·전원 장애가 발생하면 replay 상태가 손상될 수 있었다.
+- replay DB와 별개인 root 전용 안정 잠금 파일을 사용하고, 잠금 하에서 기존 DB를 엄격히 파싱한 뒤 같은 디렉터리의 임시 파일에 기록·fsync하고 원자적 rename으로 교체하도록 변경했다. 디렉터리도 fsync한다.
+- replay DB의 잘못된 행, 불완전한 마지막 행, 잘못된 hex, 미래 timestamp, 비정규 파일, 소유자/권한 오류 및 크기 초과는 무시하지 않고 인증 실패로 처리한다. 만료된 정상 행만 정리한다.
+- diagd의 helper pipe 응답 대기와 클라이언트 프레임 읽기에 monotonic deadline 기반 제한 시간을 적용했다. helper 종료도 bounded wait 후 필요하면 해당 child만 종료·회수한다. 결과 문자열만으로 성공을 응답하지 않고 helper의 정상 종료 코드까지 확인한다.
+- 이 변경은 기능 브랜치의 소스에 반영되었지만, 현재 Windows Local Commander 연결이 다시 offline으로 전환되어 Ubuntu pull/build 및 runtime 검증은 아직 수행하지 못했다. 기존 운영 서비스, helper 설치, sudoers, secret 및 DRY-RUN 설정은 변경하지 않았다.
+- 다음 검증은 별도 worktree/build 디렉터리에서 diagd/helper/launchd 빌드, protocol self-test, secret 미설치 fail-closed, 기본 helper에 reboot 심볼이 없는지 확인하는 것이다. 이후 replay DB malformed/duplicate/atomic recovery 및 helper timeout 경로를 별도 검증한다.
