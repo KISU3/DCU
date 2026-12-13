@@ -343,3 +343,11 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - 운영 launchd/diagd, systemd, sudoers, secret 파일 및 실제 재부팅 상태는 변경하지 않았다.
 
 이 구현은 빌드와 제한된 fail-closed 확인까지 완료된 기능 브랜치 초안이다. 운영 설치 또는 실제 재부팅 준비 완료로 간주하지 않는다.
+
+
+### 후속 스크립트 점검 반영
+
+- 설치 스크립트는 서비스 계정명 검증 및 root 계정 거부를 수행한다.
+- sudoers 규칙은 임시 파일에 기록하고 `visudo -cf`로 검증한 뒤 원자적으로 설치한다. 기존 파일 내용이 다르면 자동 덮어쓰기를 거부한다.
+- secret setter는 입력이 정확히 32-byte이고 EOF로 끝나는지 확인한다.
+- 위 변경은 Ubuntu에서 셸 문법 검사와 코드 diff 검사를 통과했다. 실제 root 설치·secret provisioning은 아직 수행하지 않았다.
