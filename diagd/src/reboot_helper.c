@@ -30,9 +30,11 @@ static int record_nonce(const char *nonce, time_t now)
     int fd = open(REPLAY_FILE, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return -1;
     struct stat st;
-    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != 0 ||
-        (st.st_mode & 077) != 0 || st.st_size > 1048576 ||
-        flock(fd, LOCK_EX) < 0) { close(fd); return -1; }
+    if (flock(fd, LOCK_EX) < 0 || fstat(fd, &st) ||
+        !S_ISREG(st.st_mode) || st.st_uid != 0 ||
+        (st.st_mode & 077) != 0 || st.st_size > 1048576) {
+        flock(fd, LOCK_UN); close(fd); return -1;
+    }
 
     size_t cap = (size_t)st.st_size + 128;
     char *input = calloc(cap + 1, 1);
