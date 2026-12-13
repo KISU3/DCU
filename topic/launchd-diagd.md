@@ -313,3 +313,55 @@ Windows에서 BAT 한 번으로 요청하고 Ubuntu 측은 launchd가 diagd를 �
 - **부팅 후 자동 기동:** 미구현/미검증.
 - **Windows BAT 자체 실행:** 미검증. 동일 프로토콜을 사용하는 PowerShell TCP 클라이언트로 실제 재부팅을 검증.
 - **운영 보안:** IP allow-list만으로는 충분하지 않으며 인증·전송 보호·권한 helper 설계가 남아 있다.
+
+
+## 현재 main 기준 — 실제 원격 재부팅 검증 완료 (2026-12-13)
+
+이 절은 이전 실험 단계의 미검증/예정 문구보다 우선하는 현재 기준이다. 실제 시스템 재부팅은 개발용 Ubuntu에서 별도 격리 프로세스와 전용 포트로 검증했으며, 운영 배포가 완료됐다는 의미는 아니다.
+
+### main 반영 정보
+
+- PR: https://github.com/KISU3/DCU/pull/1
+- 병합 커밋: `10d146fea86b3eaac7895a442721e2aaaf272f3a`
+- 실험 브랜치: `feat/simple-lan-ip-reboot`
+- 병합 파일: CMake 빌드 옵션, Windows 단일 BAT 클라이언트, diagd 명세, 날짜별 로그, 본 토픽.
+
+### 실제 재부팅 시험의 구성과 순서
+
+1. 별도 Ubuntu 작업 clone에서 실험 브랜치를 사용했다. 기존 작업 clone과 기존 서비스 파일을 덮어쓰지 않았다.
+2. CMake에서 `DIAGD_ENABLE_REAL_REBOOT=ON`으로 구성하고 빌드했으며 `diagd --self-test`가 통과했다. 기본 빌드는 해당 옵션이 OFF인 fail-closed 설정이다.
+3. 기본 포트의 기존 listener가 사용 중임을 확인해 이를 수동 종료하거나 재설정하지 않았다. 실제 시험은 별도 TCP 포트의 격리된 diagd 프로세스로 수행했다.
+4. 서버는 LAN 인터페이스에 bind하고 지정된 단일 Windows 관리 클라이언트 IPv4 allow-list를 적용했다. 실행 환경의 실제 주소·계정·호스트 식별자는 공개 문서에 남기지 않는다.
+5. 실제 reboot syscall에 필요한 `CAP_SYS_BOOT` file capability는 격리된 시험 실행 파일에만 임시 부여했다. daemon은 root가 아닌 일반 사용자로 실행했고 프로세스의 effective capability를 확인했다.
+6. Windows 측 TCP 클라이언트가 ASCII `0` 한 바이트를 전송한 뒤 TCP 송신 방향을 half-close했다. 서버에서 `REBOOTING` 응답을 수신했다.
+7. 재부팅 후 SSH 접속이 다시 가능해졌고 Ubuntu 부팅 시각이 시험 시점으로 갱신된 것을 확인했다. 이 두 관찰로 단순 응답 수신을 넘어 실제 시스템 재부팅 완료를 확인했다.
+8. 시험 후 격리 실행 파일에서 `CAP_SYS_BOOT`을 제거하고 `getcap` 결과가 비어 있음을 확인했다.
+
+### 검증 결과와 경계
+
+| 항목 | 결과 |
+|---|---|
+| 기본 CMake 빌드 옵션 | 실제 reboot 경로 OFF |
+| 명시적 실제 reboot 빌드 | 성공 |
+| parser self-test | 통과 |
+| TCP DRY-RUN 유효 명령 | `DRY-RUN` 응답 |
+| TCP DRY-RUN 잘못된 `01` | `INVALID` 응답 |
+| LAN 실제 재부팅 요청 | `REBOOTING` 응답 |
+| SSH 재접속 및 새 부팅 시각 | 확인 |
+| 시험용 capability 제거 | 확인 |
+| Windows BAT 대화형 실행으로 실제 재부팅 | 미검증 |
+| 재부팅 후 launchd/diagd 자동 기동 | 미검증/미구현 |
+| HMAC 등 암호학적 인증·전송 암호화 | 미구현 |
+
+### 운영 적용 전 남은 과제
+
+- 현재 프로토콜은 IP allow-list와 ASCII 단일 바이트 명령만 사용한다. IP allow-list는 강한 인증이 아니며 네트워크 암호화도 제공하지 않는다. 운영망 노출 전에 인증 및 전송 보호를 추가해야 한다.
+- 기본 CMake 설정은 `DIAGD_ENABLE_REAL_REBOOT=OFF`를 유지한다. 실제 reboot 빌드는 의도적으로 명시적 opt-in을 해야 한다.
+- 재부팅 권한은 시험에서 격리 바이너리에만 임시 부여했다. 운영 권한 설계가 완료된 것은 아니며, 시험 후 capability는 제거됐다.
+- Ubuntu 부팅 시 systemd가 launchd를 시작하고 launchd가 diagd를 감독하도록 하는 자동 기동 연결이 남아 있다.
+- Windows BAT의 실제 PowerShell 5.1 대화형 실행 및 BAT 자체의 LAN 통합 시험을 별도로 수행해야 한다.
+- 실제 재부팅 시험은 개발용 시스템에 대한 기능 검증이다. 운영 장비 배포·지속 실행·복구 정책까지 검증한 것으로 확대 해석하지 않는다.
+
+### 변경 및 문서 이력
+
+이 결과는 PR #1 병합으로 main에 반영됐다. 상세 날짜별 실행 순서는 `logs/2026-12-13.md`, 프로토콜과 빌드 옵션은 `diagd/spec.md`를 함께 참고한다.
