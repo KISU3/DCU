@@ -167,10 +167,67 @@ static int parse_port(const char *text, unsigned short *port)
     return 0;
 }
 
+static pid_t pending_child = -1;
+
+static void reap_pending_child(void)
+{
+    if (pending_child <= 0) return;
+
+    int status = 0;
+    pid_t result = waitpid(pending_child, &status, WNOHANG);
+    if (result == pending_child || (result < 0 && errno == ECHILD))
+        pending_child = -1;
+}
+
+/* Never block indefinitely while cleaning up a timed-out helper child. */
+static int terminate_child_bounded(pid_t pid, int timeout_ms)
+{
+    if (pid <= 0) return 0;
+
+    if (kill(pid, SIGKILL) < 0 && errno != ESRCH)
+        return -1;
+
+    struct timespec deadline;
+    if (clock_gettime(CLOCK_MONOTONIC, &deadline) < 0) {
+        pending_child = pid;
+        return -1;
+    }
+    deadline.tv_sec += timeout_ms / 1000;
+    deadline.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_sec++;
+        deadline.tv_nsec -= 1000000000L;
+    }
+
+    for (;;) {
+        int status = 0;
+        pid_t result = waitpid(pid, &status, WNOHANG);
+        if (result == pid || (result < 0 && errno == ECHILD))
+            return 0;
+        if (result < 0 && errno != EINTR) {
+            pending_child = pid;
+            return -1;
+        }
+
+        int wait_ms = remaining_ms(&deadline);
+        if (wait_ms <= 0) break;
+        (void)poll(NULL, 0, wait_ms > 50 ? 50 : wait_ms);
+    }
+
+    pending_child = pid;
+    errno = ETIMEDOUT;
+    return -1;
+}
+
 static int wait_child_bounded(pid_t pid, int *status, int timeout_ms)
 {
     struct timespec deadline;
-    if (clock_gettime(CLOCK_MONOTONIC, &deadline) < 0) return -1;
+    if (clock_gettime(CLOCK_MONOTONIC, &deadline) < 0) {
+        int saved = errno;
+        (void)terminate_child_bounded(pid, CHILD_EXIT_TIMEOUT_MS);
+        errno = saved;
+        return -1;
+    }
     deadline.tv_sec += timeout_ms / 1000;
     deadline.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
     if (deadline.tv_nsec >= 1000000000L) {
@@ -183,6 +240,9 @@ static int wait_child_bounded(pid_t pid, int *status, int timeout_ms)
         if (result == pid) return 0;
         if (result < 0) {
             if (errno == EINTR) continue;
+            int saved = errno;
+            (void)terminate_child_bounded(pid, CHILD_EXIT_TIMEOUT_MS);
+            errno = saved;
             return -1;
         }
 
@@ -191,22 +251,9 @@ static int wait_child_bounded(pid_t pid, int *status, int timeout_ms)
         (void)poll(NULL, 0, wait_ms > 50 ? 50 : wait_ms);
     }
 
-    (void)kill(pid, SIGKILL);
-    while (waitpid(pid, status, 0) < 0) {
-        if (errno == EINTR) continue;
-        return -1;
-    }
+    (void)terminate_child_bounded(pid, CHILD_EXIT_TIMEOUT_MS);
     errno = ETIMEDOUT;
     return -1;
-}
-
-static void stop_child(pid_t pid)
-{
-    int status = 0;
-    if (pid <= 0) return;
-    (void)kill(pid, SIGKILL);
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-    }
 }
 
 static int process_client(int client_fd, const struct sockaddr_in *peer,
@@ -300,7 +347,7 @@ static int process_client(int client_fd, const struct sockaddr_in *peer,
     output_pipe[0] = -1;
 
     if (!got_result) {
-        stop_child(pid);
+        (void)terminate_child_bounded(pid, CHILD_EXIT_TIMEOUT_MS);
         (void)send_all(client_fd, "AUTH-FAILED\n", 12);
         fputs("diagd: helper exchange timed out or failed\n", stderr);
         return -1;
