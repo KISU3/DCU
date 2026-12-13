@@ -606,3 +606,10 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - 현재 확인된 검증: diagd/helper 및 launchd 빌드, diagd protocol self-test, helper의 인증 정보 누락 fail-closed, 기본 helper의 reboot 심볼 부재, 셸 스크립트 구문 검사.
 - 미완료 검증: 유효 HMAC end-to-end 및 replay 경합/손상 테스트, helper timeout 런타임, Windows DPAPI/PowerShell 5.1, 실제 운영 provisioning 및 실제 reboot.
 - 통합 작업 중 운영 서비스, sudoers, secret, capability, 방화벽 또는 기존 빌드 디렉터리를 변경하지 않았다.
+
+## 통합 브랜치 main 반영 상태 (2026-12-13)
+
+- 충돌 해결 통합 브랜치는 GitHub PR #6을 통해 `main`에 일반 merge 방식으로 반영되었다.
+- 기준 merge commit은 `6bc71f4a6c18f7fa0a0c5a16781ad9df340b268b`이다.
+- Ubuntu의 기존 main 작업 복제본도 `git pull --ff-only origin main`으로 해당 커밋까지 동기화되었다.
+- pull 과정에서 기존 미추적 `launchd/build/` 산출물은 보존했다.
