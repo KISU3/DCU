@@ -365,3 +365,17 @@ Windows에서 BAT 한 번으로 요청하고 Ubuntu 측은 launchd가 diagd를 �
 ### 변경 및 문서 이력
 
 이 결과는 PR #1 병합으로 main에 반영됐다. 상세 날짜별 실행 순서는 `logs/2026-12-13.md`, 프로토콜과 빌드 옵션은 `diagd/spec.md`를 함께 참고한다.
+
+
+## 기본 CMake 구성 정책 변경 (2026-12-13)
+
+현재 변경 브랜치에서는 `DIAGD_ENABLE_REAL_REBOOT`의 CMake 기본값을 `ON`으로 둔다. 일반적인 `cmake -S diagd -B build` 구성만으로 reboot syscall 코드가 컴파일된다.
+
+이 값은 컴파일 기능 포함 여부만 결정한다. 런타임은 계속 fail-closed다.
+
+- `DIAGD_DRY_RUN` 미설정 또는 `1`: DRY-RUN 유지, reboot syscall 미호출.
+- `DIAGD_DRY_RUN=0`: 실제 syscall 경로 진입을 명시적으로 요청.
+- 실제 syscall 성공에는 실행 프로세스에 OS 재부팅 권한이 필요하다.
+- 현재 TCP 프로토콜은 IP allow-list뿐이며 HMAC 등 암호학적 인증·전송 암호화가 없다. 따라서 기본 빌드에서 코드가 포함된다고 해서 LAN 노출이나 실제 재부팅 실행을 운영 승인한 것으로 간주하지 않는다.
+
+기본값 변경 후에는 일반 CMake 구성·빌드와 `diagd --self-test`를 검증한다. 실제 재부팅은 이 빌드 검증에 포함하지 않는다.
