@@ -293,3 +293,9 @@ Windows에서 BAT 한 번으로 요청하고 Ubuntu 측은 launchd가 diagd를 �
 - 구현 파일: `diagd/src/reboot_helper.c`, `diagd/tools/install-diagd-security.sh`, `diagd/tools/dcu-diagd-set-secret`, `diagd/tools/diagd-register.bat`, `diagd/tools/diagd-reboot.bat`.
 
 현재 상태: 소스 반영만 완료. Ubuntu CMake 빌드, helper/diagd 통합, Windows BAT 실행 및 최초 설치·키 등록 검증은 미수행이다. 운영 프로세스, sudoers, 비밀 파일, DRY-RUN 설정은 변경하지 않았으며 실제 재부팅도 수행하지 않았다.
+
+
+### 구현 경계 및 남은 검증
+- root helper는 nonce replay 기록을 파일 잠금으로 직렬화하고 만료 항목을 정리한다. replay 파일 크기 초과·권한 오류는 fail-closed다.
+- 설치 스크립트는 전용 diagd 사용자에게 helper 단일 실행만 허용하며 secret setter는 관리자 전용으로 둔다.
+- rate limiting, 다중 client ID/키 관리, 인증서 기반 서버 인증·전송 보호, 키 교체/폐기 자동화는 아직 구현하지 않았다. 운영 적용 전 추가해야 한다.
