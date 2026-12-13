@@ -1,8 +1,10 @@
 # diagd Specification
 
+> **Current implementation note (2026-12-13):** Sections describing the original ASCII `0` protocol are historical prototype documentation and are superseded by the DCU1 HMAC challenge-response and helper implementation described in sections 18–20. The latest replay-store and child-timeout hardening is not yet built or runtime-tested on Ubuntu; this feature branch is not an installed/approved production configuration.
+
 ## 1. 목적
 
-diagd는 DCU라는 소형 임베디드 Linux 시스템의 동작을 Ubuntu 환경에서 모사하기 위한 시스템 데몬이다. 외부 관리 장치(초기 개발·검증 클라이언트는 Windows PC)에서 Ethernet LAN을 통해 명령을 수신하고 명령에 대응하는 시스템 수준 동작을 수행한다. 초기 핵심 동작은 TCP 연결로 ASCII 문자 `0`을 수신하면 diagd 프로세스만 재시작하는 것이 아니라 Ubuntu 운영체제 전체를 재부팅하는 것이다. 이는 실제 DCU 임베디드 Linux 시스템의 시스템 리셋 동작을 모사하기 위한 것이다.
+diagd는 DCU라는 소형 임베디드 Linux 시스템의 동작을 Ubuntu 환경에서 모사하기 위한 시스템 데몬이다. Windows 관리 클라이언트 등 외부 관리 장치와 Ethernet LAN 기반 TCP/IP로 통신하며, DCU1 HMAC-SHA-256 challenge-response로 인증된 고정 reboot 요청을 처리한다. 기본 helper 빌드에서는 인증 성공 후에도 DRY-RUN만 수행하며 실제 재부팅 코드는 별도 compile-time gate 없이는 활성화되지 않는다.
 
 diagd는 GUI 없이 동작하며 launchd의 관리 대상 프로세스로 실행된다. launchd는 diagd의 생명주기를 감독하고, diagd는 외부 통신과 명령 처리를 담당한다.
 
@@ -13,7 +15,7 @@ diagd는 GUI 없이 동작하며 launchd의 관리 대상 프로세스로 실행
 - **diagd:** 외부 클라이언트 통신, 명령 수신 및 검증, 명령에 대응하는 시스템 수준 동작 요청, 결과 및 진단 로그 기록을 담당한다.
 - **외부 관리 클라이언트:** 인증된 요청을 전송하고 응답을 확인한다. 초기 개발·검증 클라이언트는 Windows PC를 가정한다.
 
-diagd는 launchd의 프로세스 감시 기능을 대체하지 않는다. 명령 `0`의 동작 대상은 diagd가 아니라 Ubuntu 시스템 전체다.
+diagd는 launchd의 프로세스 감시 기능을 대체하지 않는다. 인증된 reboot 요청의 동작 대상은 diagd가 아니라 Ubuntu 시스템 전체다.
 
 ## 3. 현재 구현 범위
 
@@ -22,11 +24,11 @@ diagd는 launchd의 프로세스 감시 기능을 대체하지 않는다. 명령
 - SIGTERM 및 SIGINT를 받아 정상 종료
 - launchd가 실행 파일을 감시하고 중복 실행을 복구
 - launchd와 동일한 출력 디렉터리에 실행 파일 배치
-- TCP IPv4 서버 및 ASCII `0` 단일 명령 수신
+- TCP IPv4 서버 및 DCU1 HELLO/CHALLENGE/AUTH challenge-response 수신
 - `DIAGD_ALLOWED_CLIENT`에 지정된 단일 IPv4 클라이언트 주소 허용
-- 명령이 정확히 1바이트 `0`인지 확인한 뒤 Linux `reboot(RB_AUTOBOOT)`로 시스템 전체 재부팅 요청
+- HMAC 인증, challenge 만료, nonce replay 방지 및 고정 helper를 통한 reboot 요청 처리
 - SIGTERM/SIGINT 정상 종료 및 `--self-test` 명령 파서 검사
-- `DIAGD_DRY_RUN=1`을 통한 재부팅 syscall 비활성화 테스트 모드
+- 기본 helper 빌드에서 `DCU_ENABLE_REAL_REBOOT` 미정의 시 DRY-RUN 유지
 
 ## 4. 목표 아키텍처 초안
 
@@ -53,33 +55,33 @@ diagd는 요청을 수신한 뒤 다음의 논리적 단계를 거치는 구조�
 6. 처리 결과 응답 및 연결 정리
 7. 요청 및 작업 결과를 로그로 기록
 
-위 흐름은 설계 목표이며 현재 소스에 구현된 동작이 아니다.
+위 책임 흐름의 HMAC 인증·helper relay는 기능 브랜치에 구현되어 있다. 최신 replay 저장 및 child timeout 보강은 별도 Ubuntu 재빌드 검증이 남아 있다.
 
-## 5. 통신 및 메시지 설계 초안
+## 5. 초기 통신 설계 이력 (legacy prototype)
 
-아래 항목은 현재 논의 중인 설계안이며 확정된 프로토콜이 아니다.
+이 절의 ASCII `0` 프레이밍은 초기 prototype 이력이며 현재 기능 브랜치의 DCU1 HMAC 프로토콜로 대체되었다.
 
 - **네트워크 범위:** 초기에는 Windows 관리 클라이언트와 Ubuntu가 동일한 로컬 네트워크에 있는 환경을 대상으로 한다.
 - **전송 방식:** Ethernet 네트워크 위의 TCP/IP 통신을 사용한다. Ethernet 프레임을 직접 파싱하는 raw Ethernet 방식이 아니라 일반적인 TCP 소켓을 사용한다.
-- **초기 명령 형식:** 첫 기능은 JSON 대신 TCP 연결에서 ASCII 문자 `0` 한 바이트를 수신하는 단순 프로토콜로 시작한다. 수신한 값이 정확히 `0`일 때만 재부팅 요청으로 해석하며, 그 외 데이터는 거부한다.
-- **요청 식별:** 초기 단일 바이트 명령에는 별도 요청 ID가 없다. 추후 여러 명령과 응답을 지원할 때 요청 ID를 포함하는 메시지 형식으로 확장한다.
+- **legacy 명령 형식:** 초기 prototype은 ASCII `0` 한 바이트를 사용했으나 현재 인증 프로토콜에서는 사용하지 않는다.
+- **요청 식별:** 현재 DCU1 인증은 client ID, server-issued timestamp, 256-bit nonce 및 고정 reboot 명령을 MAC에 결합한다. 별도 범용 요청 ID 및 다중 명령은 구현 범위가 아니다.
 - **응답:** 요청 ID, 성공·실패 상태, 결과 코드 및 필요한 결과 정보를 반환하는 형태를 검토한다.
 - **기본 포트:** TCP 47000이며 `DIAGD_PORT` 환경변수로 변경할 수 있다.
 - **바인딩 주소:** 기본값은 `0.0.0.0`이며 `DIAGD_BIND_ADDRESS`로 변경할 수 있다.
-- **클라이언트 허용:** `DIAGD_ALLOWED_CLIENT`에 관리 클라이언트의 IPv4 주소를 지정한다. 미설정 시 안전 기본값으로 loopback 주소만 허용하고 데몬은 계속 실행한다. 현재 구현은 단일 IP allow-list이며 암호학적 인증이나 전송 암호화를 제공하지 않는다.
-- **명령 프레이밍:** 클라이언트는 1바이트 명령 전송 후 TCP write half-close(`shutdown(SHUT_WR)`)를 수행해야 한다. 서버는 EOF까지 읽어 정확히 한 바이트인지 검증한다. 수신 타임아웃은 3초다.
+- **클라이언트 허용:** `DIAGD_ALLOWED_CLIENT`는 HMAC 인증 전 적용되는 보조 IPv4 allow-list다. 미설정 시 loopback만 허용한다. 암호학적 요청 인증은 DCU1 HMAC challenge-response가 담당하며 TCP 전송 자체는 TLS로 암호화되지 않는다.
+- **현재 명령 프레이밍:** 클라이언트는 `DCU1 HELLO`를 보내고 서버 challenge에 대해 `DCU1 AUTH`를 반환한다. 각 line read에는 monotonic deadline과 최대 프레임 길이를 적용한다.
 
-초기 프로토타입은 명령 `0`을 통한 시스템 전체 재부팅 동작을 검증하는 데 초점을 둔다. 명령을 받을 네트워크 인터페이스와 클라이언트 접근 정책은 구현 시 명확히 설정하며, 의도하지 않은 외부 접근을 방치하지 않는다.
+초기 prototype의 ASCII `0` 프로토콜은 폐기되었다. 현재 기능 브랜치의 명령은 고정 reboot action이며, 인증·allow-list·DRY-RUN 기본값을 유지한다.
 
 ## 6. 인증 및 권한 모델 초안
 
-- 현재 프로토타입은 `DIAGD_ALLOWED_CLIENT`의 IPv4 주소 비교로 단일 관리 클라이언트를 제한한다. 이는 초기 LAN 기능 검증용 접근 제어이며 강한 클라이언트 인증으로 간주하지 않는다.
-- 운영 환경 적용 전에는 상호 인증 또는 메시지 인증 등 암호학적 인증과 전송 구간 보호를 추가로 설계해야 한다.
+- `DIAGD_ALLOWED_CLIENT`는 보조 접근 필터다. 클라이언트 인증은 HMAC-SHA-256 challenge-response, nonce 및 만료 검증으로 수행한다.
+- 메시지 인증은 HMAC-SHA-256으로 구현되었다. TLS/서버 인증을 통한 전송 구간 보호는 아직 구현되지 않았다.
 - 인증 정보는 소스 코드나 공개 저장소에 직접 포함하지 않는다.
 - 인증 실패, 잘못된 요청 및 허용되지 않은 명령은 거부하고 감사 가능한 이벤트로 기록한다.
 - 명령은 허용 목록 기반으로 제한한다. 임의의 셸 명령이나 임의 실행 파일 경로를 전달받아 실행하는 인터페이스는 제공하지 않는다.
 - 시스템 권한이 필요한 작업은 일반 네트워크 처리 권한과 분리한다. 필요한 최소 권한만 별도 실행 경로에 부여하는 방식을 검토한다.
-- 인증 방식, 자격 증명 저장·교체 절차, 암호화, 권한 분리 및 접근 제어 세부사항은 구현 전에 확정한다.
+- Windows DPAPI CurrentUser 자격 증명과 Ubuntu root 전용 secret/helper 경계가 구현되었다. 자동 키 교체·폐기, TLS 및 rate limiting은 후속 항목이다.
 
 ## 7. 초기 명령 체계 초안
 
@@ -93,21 +95,21 @@ diagd는 요청을 수신한 뒤 다음의 논리적 단계를 거치는 구조�
 | `shutdown` | 시스템 종료 | 후속 논의 |
 | `restart_service` | 지정된 서비스 재시작 | 후속 논의 |
 
-초기 구현의 첫 명령은 ASCII `0`이며 Ubuntu 재부팅을 요청한다. 이는 명령 코드와 동작을 연결하는 최소 프로토타입이다. `ping`, `status` 등 나머지 명령과 확장 가능한 명령 체계는 후속 단계에서 추가한다.
+초기 구현의 ASCII `0` 명령은 legacy prototype이다. 현재 기능 브랜치는 고정 reboot action만 인증 처리하며 `ping`, `status` 등은 구현하지 않는다.
 
 ## 8. 위험 작업 및 재부팅 안전성
 
 재부팅은 시스템 전체에 영향을 주는 작업이므로 다음 보호 조건을 설계·구현해야 한다.
 
-- ASCII `0`은 DCU 임베디드 Linux의 시스템 리셋을 모사하며, diagd 프로세스 재시작이 아닌 Ubuntu 운영체제 전체 재부팅을 수행한다.
-- 명령은 정확히 정의된 한 바이트 값만 허용하고, 그 외 데이터는 거부한다.
+- 인증된 reboot action은 DCU 임베디드 Linux의 시스템 리셋을 모사하며, diagd 프로세스 재시작이 아닌 Ubuntu 운영체제 전체 재부팅을 요청한다.
+- 요청은 DCU1 HELLO/CHALLENGE/AUTH 프레임을 엄격히 검증하며, 잘못된 형식·MAC·client ID·만료 challenge 및 replay nonce는 거부한다.
 - 재부팅은 Linux `reboot(RB_AUTOBOOT)` syscall을 호출한다. 호출 프로세스에는 `CAP_SYS_BOOT` 등 시스템 재부팅 권한이 필요하며 권한이 없으면 오류를 기록한다.
-- 현재는 별도 권한 helper가 구현되지 않았다. launchd/diagd 실행 계정에 재부팅 권한을 부여하는 방식은 후속 운영 설계에서 결정해야 한다.
+- 시스템 작업은 고정 경로 helper로 분리되어 있으며 diagd는 secret을 직접 읽지 않는다. helper 설치 및 sudoers/secret provisioning은 운영 환경에 적용하지 않았다.
 - 요청 ID 또는 별도 중복 방지 수단으로 재전송에 따른 중복 실행을 방지한다.
 - 요청 수신, 인증 결과, 승인·거부 및 작업 결과를 기록한다.
 - 실제 재부팅 테스트는 별도의 명시적 승인과 안전한 테스트 조건을 확보한 뒤 수행한다.
 
-임의 셸 명령 실행은 설계 범위에 포함하지 않는다. 초기 기능은 명시된 단일 명령 `0`과 전체 시스템 재부팅 동작으로 한정한다.
+임의 셸 명령 실행은 설계 범위에 포함하지 않는다. 현재 helper는 MAC에 결합된 고정 reboot action만 처리한다.
 
 ## 9. 로깅 및 진단
 
@@ -121,7 +123,7 @@ diagd는 요청을 수신한 뒤 다음의 논리적 단계를 거치는 구조�
 
 로그에는 비밀번호, 개인키, 토큰 등 인증 비밀값을 기록하지 않는다. 공개 저장소의 로그와 문서에는 실제 IP, 계정명, 호스트명 및 개인 환경 식별 정보를 구체적으로 남기지 않는다.
 
-## 9.1 초기 TCP 명령 프로토콜
+## 9.1 초기 TCP 명령 프로토콜 (legacy; superseded by DCU1 HMAC)
 
 첫 번째 네트워크 기능은 Ethernet 기반 LAN에서 TCP/IP 소켓으로 명령을 받는 최소 기능으로 구현한다.
 
@@ -135,7 +137,7 @@ diagd는 요청을 수신한 뒤 다음의 논리적 단계를 거치는 구조�
 
 여기서 Ethernet 통신은 Ethernet 링크 위의 일반 TCP/IP 통신을 뜻한다. Ethernet 프레임을 직접 읽는 raw socket 프로토콜은 사용하지 않는다.
 
-초기 프로토콜은 단일 명령을 위한 최소 규약이다. 기본 TCP 포트는 47000, 기본 바인딩 주소는 `0.0.0.0`이다. 서버 시작 시 `DIAGD_ALLOWED_CLIENT`를 설정하면 해당 IPv4 클라이언트만 허용하며, 미설정 시 loopback만 허용한다. 허용 목록에 없는 IPv4 클라이언트는 명령 처리 전에 거부한다. 이 IP 기반 제한은 위조 가능성이 있으므로 운영 환경에 필요한 최종 인증으로 간주하지 않는다.
+이 절의 ASCII `0` 절차는 historical prototype 설명이며 현재 소스 경로에서 사용하지 않는다. 현재 기본 TCP 포트는 47000, bind 주소는 `0.0.0.0`, `DIAGD_ALLOWED_CLIENT` 미설정 시 loopback만 허용한다. IP allow-list는 HMAC 인증 전 보조 필터다.
 
 ## 10. 실행 및 빌드
 
@@ -151,9 +153,9 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - 초기 버전은 launchd에 의해 감독되는 포그라운드 프로세스다.
 - 자체 데몬화하지 않는다.
 - SIGTERM 및 SIGINT를 정상 처리한다.
-- 네트워크 요청은 클라이언트 IP allow-list 및 입력 검증을 통과하기 전까지 시스템 작업을 실행하지 않는다.
-- `DIAGD_DRY_RUN=1`이면 명령 수신·검증·응답 경로만 실행하고 재부팅 syscall은 호출하지 않는다.
-- `DIAGD_BIND_ADDRESS`, `DIAGD_PORT`, `DIAGD_ALLOWED_CLIENT` 환경변수로 수신 인터페이스·포트·허용 클라이언트를 설정한다.
+- 네트워크 요청은 IP allow-list 및 DCU1 HMAC 인증·nonce 검증을 통과하기 전까지 helper 작업을 실행하지 않는다.
+- 기본 helper 빌드는 `DCU_ENABLE_REAL_REBOOT`가 정의되지 않아 인증 성공 후에도 DRY-RUN을 반환한다. 실제 reboot 코드는 현재 기본 빌드에서 비활성화된다.
+- `DIAGD_BIND_ADDRESS`, `DIAGD_PORT`, `DIAGD_ALLOWED_CLIENT` 환경변수로 수신 인터페이스·포트·보조 허용 클라이언트를 설정한다.
 - 임의 셸 명령 실행 인터페이스를 제공하지 않고 명시적인 명령 허용 목록을 사용한다.
 - 네트워크 처리와 높은 권한이 필요한 시스템 작업의 권한 경계를 분리한다.
 - 현재 구현, 논의 중인 제안, 확정된 설계를 문서에서 구분한다.
@@ -176,10 +178,10 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 
 ## 9.2 DCU 시스템 리셋 동작의 의미
 
-명령 `0`은 단순한 diagd 프로세스 재시작이나 launchd의 자식 프로세스 복구를 의미하지 않는다. DCU 임베디드 Linux 시스템에서 리셋 명령을 수신했을 때의 동작을 모사하기 위해 Ubuntu 운영체제 전체를 재부팅하는 기능이다.
+인증된 reboot action은 단순한 diagd 프로세스 재시작이나 launchd의 자식 프로세스 복구를 의미하지 않는다. DCU 임베디드 Linux 시스템에서 리셋 명령을 수신했을 때의 동작을 모사하기 위해 Ubuntu 운영체제 전체를 재부팅하는 기능이다.
 
 - 재부팅 대상은 Ubuntu 시스템 전체다.
-- diagd는 정확히 ASCII `0` 한 바이트로 정의된 명령을 수신하고 파싱한 경우 시스템 재부팅을 요청한다.
+- diagd는 DCU1 HMAC challenge-response를 helper와 중계하며, helper는 MAC·timestamp·nonce 검증 성공 시 고정 reboot action을 처리한다.
 - 그 외 데이터, 빈 요청 및 잘못된 형식은 재부팅 명령으로 처리하지 않는다.
 - 시스템 재부팅은 권한이 필요한 동작이므로 구현 시 명시적인 권한 실행 경로를 마련한다.
 - 재부팅 요청 직후 TCP 연결이 종료될 수 있으므로 연결 종료만으로 재부팅 완료를 판단하지 않는다.
@@ -200,16 +202,17 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 클라이언트 요청 절차:
 
 1. TCP 연결
-2. ASCII `0` 1바이트 전송
-3. 송신 방향 half-close
-4. 응답 수신(`REBOOTING`, `DRY-RUN`, `INVALID`, `REJECTED`)
+2. `DCU1 HELLO` 전송
+3. `DCU1 CHALLENGE` 수신
+4. DPAPI 보호 secret으로 HMAC 계산 후 `DCU1 AUTH` 전송
+5. `DRY-RUN` 또는 승인된 결과 응답 수신
 
-실제 재부팅을 수행하려면 diagd 프로세스에 Linux 시스템 재부팅 권한이 있어야 한다. 현재 구현은 권한 helper를 포함하지 않으며, 권한이 없는 경우 syscall 실패를 로그로 남긴다. 실제 재부팅은 아직 실행 검증하지 않았다.
+실제 재부팅 경로는 diagd가 아닌 고정 helper 내부에 존재하며 `DCU_ENABLE_REAL_REBOOT` compile-time gate로 보호된다. 기본 기능 브랜치 빌드는 이 define을 활성화하지 않으며 실제 재부팅은 검증하지 않았다.
 
 
 ## 14. 인증된 원격 재부팅 및 최소 권한 운영 계획
 
-현재 ASCII 단일 바이트 프로토콜과 IP allow-list는 개발용 프로토타입으로 한정한다. IP 주소 일치나 폐쇄 네트워크라는 사실만으로 재부팅 요청을 인증하지 않는다.
+초기 ASCII 단일 바이트 프로토콜은 legacy prototype으로 대체되었다. 현재 기능 브랜치는 HMAC 인증을 사용하며 IP allow-list는 보조 필터다.
 
 목표 구조:
 - Windows BAT와 diagd 사이에 HMAC-SHA-256 challenge-response를 도입한다.
@@ -223,29 +226,23 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - 인증 키, helper 또는 필수 설정이 없거나 검증이 실패하면 fail-closed로 동작한다.
 - 기본 실행 모드는 DRY-RUN이다. 실제 동작은 인증·권한 경계·테스트를 통과한 뒤 별도 운영 승인 절차로 활성화한다.
 
-구현 순서:
-1. 별도 작업 clone에서 인증 프레이밍과 HMAC 검증을 구현한다.
-2. Windows BAT를 challenge-response 규약에 맞춰 함께 변경한다.
-3. nonce 만료·재사용, 잘못된 MAC, IP 거부, 비밀 파일 권한, helper 부재 및 권한 거부 테스트를 추가한다.
-4. 제한된 helper/service 및 설치·검증·복구 스크립트를 구현한다. 설치와 실제 운영 활성화는 분리한다.
-5. Ubuntu에서 빌드와 DRY-RUN 통합 검증을 마친다.
-6. 개발용 장비에서 별도 승인된 실제 재부팅 시험을 진행한다.
+구현 계획은 기능 브랜치에서 코드로 반영되었다. 현재 남은 작업은 최신 replay-store/helper-timeout 변경의 Ubuntu 빌드 및 runtime 검증, Windows PowerShell 5.1/DPAPI/HMAC 네트워크 경로 검증, 설치·secret provisioning 검토다. 실제 운영 설치와 실제 재부팅 활성화는 별도 승인 대상이다.
 
-현 상태에서는 위 항목이 설계 계획이며 구현 완료가 아니다. 기존 TCP ASCII '0' 프로토콜, IP allow-list 및 DRY-RUN 실행 상태를 인증된 운영 구성으로 간주하지 않는다.
+현재 기능 브랜치에는 HMAC challenge-response와 helper 코드가 구현되어 있다. 다만 최신 hardening 변경의 빌드·통합 검증 및 운영 설치가 미완료이므로 운영 배포 준비 완료로 간주하지 않는다.
 
 
 ## 15. 실제 재부팅 비활성화 기본값 및 검증
 
 - `diagd/src/main.c`는 기본 실행을 DRY-RUN으로 변경했다. `DIAGD_DRY_RUN` 미설정 또는 `1`이면 재부팅 syscall을 호출하지 않는다.
 - `DIAGD_DRY_RUN=0`은 빌드 시 `DIAGD_ENABLE_REAL_REBOOT`가 명시적으로 정의되지 않은 경우 서버 시작 단계에서 거부한다. 현재 CMake 구성은 해당 매크로를 정의하지 않으므로 기본 빌드에서는 실제 재부팅 경로가 비활성화된다.
-- Windows/Ubuntu 인증 프로토콜과 제한된 권한 helper는 아직 구현되지 않았다. 이 변경은 실제 재부팅 활성화가 아니라 인증·권한 설계가 완료되기 전 우발적인 재부팅을 차단하는 fail-closed 조치다.
+- 이 절은 HMAC/helper 도입 이전의 DRY-RUN 안전 조치 이력이다. 현재 기능 브랜치의 인증·helper 구현 및 compile-time gate 현황은 18~20절을 기준으로 한다.
 - 별도 Ubuntu 작업 clone에서 CMake 빌드와 `--self-test`를 통과했다. `DIAGD_DRY_RUN=0` 실행이 실제 재부팅 모드 비활성화 메시지로 거부되는 것을 확인했다.
 - 운영 중인 launchd/diagd 프로세스와 기존 작업 clone은 변경하지 않았다. 실제 재부팅은 실행하지 않았다.
 
 
 ## 16. 확정된 인증 프로토콜 및 최소 권한 경계 설계 (2026-12-13)
 
-사용자는 최초 설치 시 Ubuntu 관리자 인증을 한 번 수행해 클라이언트 자격 증명을 등록하고, 이후에는 Windows BAT만 실행하는 운영 흐름을 승인했다. 아래는 구현을 위한 확정 설계이며, 소스 구현·설치·검증이 완료되었다는 뜻은 아니다.
+사용자는 최초 설치 시 Ubuntu 관리자 인증을 한 번 수행해 클라이언트 자격 증명을 등록하고, 이후에는 Windows BAT만 실행하는 운영 흐름을 승인했다. 아래 설계는 기능 브랜치의 소스에 구현되었으나 Ubuntu 운영 환경에 설치·provisioning되었다는 뜻은 아니다.
 
 ### 인증 프로토콜
 
@@ -283,9 +280,9 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 4. 설치·등록 자동화는 별도 검토 후 실행한다. 운영 launchd/diagd를 임의로 중단하거나 교체하지 않는다.
 5. 실제 reboot 활성화와 실제 재부팅 시험은 위 검증 완료 후 별도 승인 없이는 수행하지 않는다.
 
-현재 시점의 구현 상태는 기존 ASCII `0` 프로토콜이며, 위 challenge-response/helper 구조는 아직 구현 전이다.
+이 절의 설계는 17~20절의 기능 브랜치 구현으로 이어졌다. 실제 운영 설치·secret provisioning 및 최신 hardening 검증 상태는 20절을 기준으로 한다.
 
-## 17. HMAC helper 구현 초안 반영 및 미검증 상태 (2026-12-13)
+## 17. HMAC helper 최초 구현 이력 (2026-12-13; superseded by sections 18-20)
 
 기능 브랜치에 다음 구현 파일을 추가했다.
 - `diagd/src/main.c`: `DCU1 HELLO` 요청을 받고 helper를 sudo로 실행해 challenge/auth 프레임을 중계한다. diagd는 공유 비밀을 읽지 않는다.
@@ -297,11 +294,11 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - `diagd/tools/diagd-reboot.bat`: HMAC challenge-response 클라이언트로 교체했다.
 
 중요한 제한:
-- helper는 현재 기본 빌드에서 항상 DRY-RUN 응답을 반환한다. `DCU_ENABLE_REAL_REBOOT`는 CMake에서 정의하지 않는다.
+- 이 절은 최초 구현 당시의 상태 기록이다. 최신 코드 및 검증 범위는 18~20절에 정리한다.
 - 기존 운영 launchd/diagd 프로세스에 적용하거나 재시작하지 않았다.
-- 기능 브랜치의 Ubuntu 빌드, 정적 분석, Windows PowerShell 5.1 실행 및 end-to-end 인증 테스트는 아직 수행하지 않았다.
-- 최초 등록은 Ubuntu에 설치 스크립트/helper를 먼저 배치하고 관리자 권한으로 설치한 뒤 BAT를 실행해야 한다. 서비스 계정은 secret setter 권한을 받지 않는다.
-- 이 코드는 구현 초안이며 테스트 전 운영 설치 대상으로 간주하지 않는다.
+- Windows PowerShell 5.1 및 end-to-end 인증 테스트는 여전히 미검증이다.
+- Ubuntu helper 설치, sudoers 적용 및 secret provisioning은 수행하지 않았다.
+- 이 코드는 기능 브랜치 상태이며 운영 설치 대상으로 간주하지 않는다.
 
 
 ### 추가 구현 메모
@@ -361,3 +358,29 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - diagd의 socket/pipe line read는 monotonic deadline을 사용해 byte trickle로 타임아웃을 무력화할 수 없게 한다. helper 응답 대기 및 child 종료 대기는 유한 시간으로 제한한다.
 - helper가 시간 내 종료하지 않으면 해당 helper child만 강제 종료·회수하고 인증 실패 응답을 반환한다. helper 결과 문자열뿐 아니라 child exit status가 0인지 확인한 후에만 DRY-RUN 또는 REBOOTING 응답을 전달한다.
 - 위 보강 코드는 기능 브랜치에 반영되었으나 현재 Ubuntu 빌드/런타임 검증 전이다. 실제 운영 설치, secret provisioning, sudoers 변경 및 실제 reboot는 수행하지 않았다.
+
+
+## 20. Current authoritative protocol and hardening status (2026-12-13)
+
+### Active request flow
+
+- The active client protocol is DCU1 line-framed challenge-response: client sends `DCU1 HELLO`, helper emits `DCU1 CHALLENGE <issued_at> <nonce_hex>`, and client returns `DCU1 AUTH <client_id> <mac_hex>`.
+- HMAC-SHA-256 covers the protocol version, fixed client ID, helper-issued timestamp, 256-bit nonce and fixed `reboot` action. MAC comparison is constant-time; challenge age is limited to 30 seconds.
+- `DIAGD_ALLOWED_CLIENT` is an additional single-IPv4 allow-list, not a substitute for HMAC. Unset allow-list defaults to loopback-only.
+- diagd does not read the root secret. It invokes only the fixed helper path with no arguments through non-interactive sudo. The helper validates root-owned secret and replay-state files.
+- Default helper builds omit `DCU_ENABLE_REAL_REBOOT`; successful authentication returns `DRY-RUN`. Real reboot remains compile-time gated and is not enabled in the current branch.
+
+### Replay state and child lifecycle hardening
+
+- Replay records are strictly parsed. Malformed/truncated rows, future timestamps, oversized state, symlinks, non-regular files and owner/mode violations fail closed.
+- A separate stable lock file serializes updates. The replay DB is rewritten to a same-directory exclusive temporary file, fsynced, atomically renamed, and followed by directory fsync.
+- Socket and helper-pipe line reads use monotonic deadlines and bounded frame sizes.
+- Helper completion is checked with bounded `waitpid(WNOHANG)` polling. On timeout/error, only that helper child is sent SIGKILL; cleanup itself does not block indefinitely. If it has not yet been reaped, the pending child is tracked and new helper requests are refused until it exits; the listener loop periodically reaps it.
+- A success response is forwarded only if the helper returns an allowed result and exits with status zero.
+
+### Verification boundary
+
+- Earlier revisions of this feature branch passed Ubuntu CMake builds, launchd build, protocol self-test, shell syntax checks and the missing-secret fail-closed helper check. Those results do not prove the latest replay-store and child-lifecycle changes compile or run.
+- Latest source changes have not yet been built or runtime-tested because the approved Windows-to-Ubuntu SSH paths currently time out. The Windows Local Commander itself is online.
+- Windows BAT CMD entry, missing-credential fail-closed and cancellation paths were previously checked. PowerShell 5.1 DPAPI unprotect, authenticated network exchange, malformed replay DB, duplicate nonce, concurrent replay updates and helper timeout runtime tests remain outstanding.
+- Helper installation, sudoers modification, secret provisioning, production service replacement and actual reboot were not performed. The existing Ubuntu service remains outside this feature branch and must not be modified as part of build verification.
