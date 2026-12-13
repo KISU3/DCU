@@ -843,3 +843,59 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - 별도 독립 검증이 남은 항목: challenge/HMAC 왕복 세부 로그, helper의 실제 reboot 호출 결과, 재부팅 후 자동 기동 및 listener 복구, resetreason 파일 생성 및 다음 시작 시 메모리 적재.
 - 이전의 연결 종료·listener 미관찰은 과거 관측으로 유지하며, 성공 이후 상태를 대표하는 현재 사실로 확대 해석하지 않는다.
 - 공개 문서에는 실제 주소, 계정명, 호스트명, 개인 경로 및 인증 비밀을 기록하지 않는다.
+
+## Windows에서 Ubuntu로 SSH 접속하는 방법
+
+### 사전 조건
+
+- Windows에서 OpenSSH Client를 사용할 수 있어야 한다.
+- Ubuntu 계정의 공개키가 원격 계정의 `~/.ssh/authorized_keys`에 등록되어 있어야 한다.
+- 개인키는 Windows 사용자 프로필의 SSH 디렉터리에 안전하게 보관한다. 개인키 파일을 저장소에 복사하거나 채팅·로그에 내용을 출력하지 않는다.
+- 실제 호스트 주소, Linux 계정명 및 개인키 파일명은 각 개발 환경에서 확인해 사용하며 공개 문서에는 기록하지 않는다.
+
+### PowerShell 접속 명령
+
+Windows PowerShell에서 아래 명령의 자리표시자를 실제 환경 값으로 바꿔 실행한다.
+
+```powershell
+$sshKey = Join-Path $HOME ".ssh\\<SSH_PRIVATE_KEY_FILE>"
+$ubuntu = "<LINUX_USER>@<UBUNTU_HOST>"
+
+ssh -i $sshKey -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=8 $ubuntu
+```
+
+- `-i`: 사용할 개인키 파일을 명시한다.
+- `IdentitiesOnly=yes`: 지정한 키만 인증에 사용해 다른 SSH agent 키가 먼저 선택되는 문제를 줄인다.
+- `BatchMode=yes`: 암호 입력 프롬프트 없이 공개키 인증만 시도한다. 실패하면 암호를 재요청하지 않고 오류로 종료한다.
+- `ConnectTimeout=8`: 연결 단계의 제한 시간을 8초로 둔다.
+- 접속이 끝나면 Ubuntu 셸에서 `exit`를 실행한다.
+
+### 연결 확인 및 기본 진단
+
+SSH 접속 후 다음 읽기 전용 명령으로 대상과 상태를 확인할 수 있다.
+
+```bash
+hostname
+whoami
+date '+%F %T %Z'
+uptime -s
+who -b
+systemctl is-active dcu-launchd.service
+ss -ltn
+```
+
+서비스 상태와 diagd TCP listener는 별개의 항목이므로 각각 확인한다. diagd의 기본 포트는 `47000`이다.
+
+### 인증 실패 시 점검
+
+1. 개인키 경로가 실제 파일을 가리키는지 Windows에서 확인한다. 개인키 내용을 출력하지 않는다.
+2. 접속 대상 계정과 호스트 주소가 현재 Ubuntu 환경과 일치하는지 확인한다.
+3. 공개키가 Ubuntu 대상 계정의 `~/.ssh/authorized_keys`에 등록되어 있는지 확인한다.
+4. 권한 오류가 발생하면 Ubuntu의 `~/.ssh` 및 `authorized_keys` 권한을 확인한다. 원격 파일을 변경하기 전에는 현재 상태를 확인하고 별도로 승인받는다.
+5. 키 인증을 대화형으로 진단해야 할 때만 `BatchMode=yes`를 제거한다. 비밀번호나 개인키를 채팅·로그·저장소에 입력하지 않는다.
+
+### 검증 이력
+
+- 2026-12-14: Windows에서 기존 Ed25519 개인키를 `-i`로 명시하고 `IdentitiesOnly=yes`, `BatchMode=yes`를 적용한 OpenSSH 접속에 성공했다.
+- 해당 접속 경로로 Ubuntu의 부팅 시각 및 systemd 서비스 상태를 읽기 전용 확인했다.
+- 공개 문서에는 실제 주소, 계정명, 개인키 파일명과 사용자별 경로를 남기지 않는다.
