@@ -356,7 +356,7 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - 기존 DB는 root 소유 regular file, 제한된 mode, 1 MiB 이하인지 검사한다. 모든 행은 정확한 decimal timestamp, 공백, 64자리 lowercase hex nonce, LF 형식이어야 한다. malformed/truncated 행, 미래 timestamp, 비정규 파일, 소유자·권한 오류는 모두 fail-closed 처리한다.
 - 만료된 정상 nonce만 제거한다. 새 DB는 같은 root 전용 디렉터리에 O_EXCL|O_NOFOLLOW 임시 파일로 생성하고 mode 0600, fsync(file), renameat, fsync(directory) 순서로 원자 교체한다. stable lock은 교체 전후 동일 inode로 유지한다.
 - diagd의 socket/pipe line read는 monotonic deadline을 사용해 byte trickle로 타임아웃을 무력화할 수 없게 한다. helper 응답 대기 및 child 종료 대기는 유한 시간으로 제한한다.
-- helper가 시간 내 종료하지 않으면 해당 helper child만 강제 종료·회수하고 인증 실패 응답을 반환한다. helper 결과 문자열뿐 아니라 child exit status가 0인지 확인한 후에만 DRY-RUN 또는 REBOOTING 응답을 전달한다.
+- helper가 시간 내 종료하지 않으면 해당 helper child에만 SIGKILL을 보내고 bounded waitpid(WNOHANG)로 회수를 시도한다. 아직 회수되지 않은 child는 pending으로 추적하고, 종료가 확인될 때까지 새 helper 요청을 거부하며 listener loop에서 주기적으로 회수한다. helper 결과 문자열뿐 아니라 child exit status가 0인지 확인한 후에만 DRY-RUN 또는 REBOOTING 응답을 전달한다.
 - 위 보강 코드는 기능 브랜치에 반영되었으나 현재 Ubuntu 빌드/런타임 검증 전이다. 실제 운영 설치, secret provisioning, sudoers 변경 및 실제 reboot는 수행하지 않았다.
 
 
