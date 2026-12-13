@@ -263,3 +263,20 @@ Windows에서 BAT 한 번으로 요청하고 Ubuntu 측은 launchd가 diagd를 �
 - 이번 실행은 `DIAGD_DRY_RUN=1`, 허용 클라이언트 미설정(loopback-only)으로 유지한다. 실제 재부팅 syscall은 실행하지 않는다.
 - /proc 접근이 제한된 프로세스는 건너뛰므로 중복 감지 범위가 현재 실행 사용자에게 보이는 프로세스로 한정된다는 기존 제약이 유지된다.
 - 실행 검증은 신규 clone에 한정하며 systemd 유닛 설치나 부팅 자동 시작 설정은 변경하지 않았다.
+
+
+## 14. 인증·권한 분리 구현 기준 확정 (2026-12-13)
+
+사용자는 최초 설치 때 Ubuntu 관리자 인증을 한 번 수행해 키를 등록하고, 이후 Windows BAT만으로 요청하는 흐름을 승인했다.
+
+- Windows는 CSPRNG로 256-bit 공유 비밀을 만들고 DPAPI CurrentUser로 보호한다.
+- Ubuntu 공유 비밀은 root 소유 mode 0600으로 저장한다. 네트워크 데몬은 비밀 파일을 직접 읽지 않는다.
+- TCP 프로토콜은 `DCU1 HELLO` → 서버의 256-bit nonce/timestamp challenge → client ID와 HMAC-SHA-256 응답 순서다. MAC 입력은 프로토콜 버전, client ID, 발급 timestamp, nonce, 고정 명령 `reboot`를 canonical 형식으로 결합한다.
+- 서버 challenge 유효시간은 30초이며, 연결별 AUTH 1회만 허용한다. helper는 constant-time MAC 비교 및 root 소유 replay 상태를 통해 nonce 재사용을 거부한다.
+- diagd는 일반 전용 계정으로 실행하고 고정 경로 helper를 인수 없이 호출한다. helper가 root 전용 secret으로 인증을 검증하고 유일하게 reboot 동작을 수행한다.
+- sudoers 권한은 전용 diagd 계정에 해당 helper 실행만 허용한다. diagd/launchd 자체에는 root 또는 CAP_SYS_BOOT를 부여하지 않는다.
+- 기본 DRY-RUN 및 fail-closed 유지. 인증·권한·통합 검증 전에는 실제 재부팅 경로를 활성화하지 않는다.
+- 최초 등록 BAT는 DPAPI 보호 및 SSH/SCP 전송을 사용하고, 임시 평문 비밀 파일은 제한된 ACL과 정리 절차를 갖춘다. 반복 실행 BAT는 단일 파일로 유지한다.
+- 공개 저장소에는 키·실제 접속 주소·계정·개인 경로를 기록하지 않는다.
+
+이 절은 구현 기준을 확정한 기록이다. HMAC, helper, 등록 BAT 및 설치 스크립트의 구현·Ubuntu 검증은 아직 완료되지 않았다.
