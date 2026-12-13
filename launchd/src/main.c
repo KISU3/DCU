@@ -437,14 +437,23 @@ static int find_app_processes(const struct app_config *config,
             close(pfd);
             if (alive == 0 || e == ENOENT || e == ESRCH) continue;
             if (alive < 0) {
-                closedir(dir); close_matches(matches); return -1;
+                int poll_error = errno;
+                closedir(dir);
+                close_matches(matches);
+                errno = poll_error;
+                return -1;
             }
             if (e == EACCES || e == EPERM) {
                 ++inaccessible;
                 errno = 0;
                 continue;
             }
-            continue;
+            /* Unexpected inspection errors are not "inaccessible PIDs":
+             * preserve fail-closed behavior for an incomplete scan. */
+            closedir(dir);
+            close_matches(matches);
+            errno = e;
+            return -1;
         }
         alive = pidfd_alive(pfd);
         if (alive <= 0) {

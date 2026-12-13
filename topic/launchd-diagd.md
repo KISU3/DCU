@@ -393,3 +393,216 @@ Windows에서 BAT 한 번으로 요청하고 Ubuntu 측은 launchd가 diagd를 �
 - 이 정책에서는 권한상 보이지 않는 동일 바이너리 인스턴스까지 탐지한다고 보장하지 않는다. 중복 방지는 접근 가능한 프로세스 집합에 한정된다.
 - 등록 앱 실행 파일 자체의 식별 실패(stat 실패 등)는 개별 PID 접근 거부와 구분해 해당 앱의 재실행을 보류하고 오류를 남긴다.
 - 이 문서 변경은 설계 기준 확정이다. launchd 소스 코드 수정 및 Ubuntu 재빌드·런타임 검증은 아직 수행하지 않았다.
+
+## 기본 CMake ON 빌드 및 실제 재부팅 재검증 (2026-12-13)
+
+이 절이 현재 main의 기본 CMake 설정과 최신 Ubuntu 검증 결과다. 앞선 실험 기록 중 `DIAGD_ENABLE_REAL_REBOOT=OFF`라고 적힌 부분은 PR #2 이전의 과거 상태를 설명한다.
+
+### 기본 빌드 확인
+
+- main 커밋 `7b2bca0`에서 `DIAGD_ENABLE_REAL_REBOOT` 기본값이 `ON`인 것을 확인했다.
+- 별도 옵션 override 없이 `cmake -S diagd -B diagd/build-default` 및 `cmake --build diagd/build-default --parallel 2`를 수행했다.
+- CMakeCache의 `DIAGD_ENABLE_REAL_REBOOT:BOOL=ON`, 실행 파일 생성 및 `diagd --self-test` 통과를 확인했다.
+- 컴파일 시 reboot syscall 코드가 포함되는 것과 런타임에서 실제 재부팅이 허용되는 것은 별개다. `DIAGD_DRY_RUN` 미설정 또는 `1`이면 DRY-RUN이며, 실제 시험은 명시적으로 `DIAGD_DRY_RUN=0`과 OS 재부팅 권한을 함께 사용했다.
+
+### 격리된 실제 재부팅 검증
+
+- 기존 실험 clone에서 삭제할 실행 가능한 diagd 바이너리가 없음을 확인했다. 해당 clone의 파일과 빌드 디렉터리는 삭제하지 않고 보존했다.
+- 새 main clone에서 생성한 격리 바이너리를 전용 TCP 47002에서 실행했다. 기존 서비스 설정을 재사용하거나 수정하지 않았다.
+- SSH 클라이언트 주소 단일 allow-list, `DIAGD_DRY_RUN=0`, 시험 바이너리에만 임시 `CAP_SYS_BOOT` file capability를 적용했다. daemon은 일반 사용자 권한으로 실행했다.
+- Windows PowerShell TCP 클라이언트가 ASCII `0`을 전송하고 송신 half-close를 수행했다. 서버 응답 `REBOOTING`을 확인했다.
+- SSH 재접속, 새 커널 boot ID, 부팅 시각 `2026-12-13 16:13:53 KST` 및 journal의 새 boot 항목으로 실제 전체 시스템 재부팅을 확인했다.
+- 재부팅 후 시험 바이너리의 임시 capability를 제거하고, 시험 daemon 프로세스와 TCP 47002 listener가 남아 있지 않음을 확인했다.
+
+### 현재 검증 상태와 한계
+
+| 항목 | 결과 |
+|---|---|
+| 기본 CMake 옵션 | `DIAGD_ENABLE_REAL_REBOOT=ON` 확인 |
+| 기본 옵션 그대로 빌드 | 성공 |
+| `diagd --self-test` | 통과 |
+| Windows TCP 요청 | ASCII `0` + 송신 half-close |
+| diagd 응답 | `REBOOTING` |
+| SSH 재접속 및 새 부팅 시각 | 확인 |
+| 시험 바이너리의 임시 capability | 제거 확인 |
+| 기존 실험 clone 바이너리 삭제 | 실행 파일이 없어 삭제하지 않음 |
+| Windows BAT 대화형 실행 | 미검증 |
+| 부팅 후 launchd/diagd 자동 기동 | 미구현/미검증 |
+| HMAC 인증 및 전송 암호화 | 미구현 |
+
+기본 빌드에서 실제 reboot 코드가 컴파일되더라도 런타임 기본값은 fail-closed DRY-RUN을 유지한다. 현재 ASCII 단일 바이트 프로토콜과 IP allow-list는 강한 인증이 아니므로 운영망 노출 전에 암호학적 인증, 전송 보호 및 권한 helper 설계를 완료해야 한다. 이번 시험은 격리된 개발용 바이너리의 기능 검증이며 운영 배포나 부팅 자동 시작 검증이 아니다.
+
+## 17. Ubuntu systemd 부팅 자동 시작
+
+launchd는 애플리케이션 감독기이며 자체적으로 OS 부팅 이벤트에 등록되지 않는다. Ubuntu에서는 systemd가 launchd 데몬을 시작·감독하고, launchd가 같은 디렉터리의 diagd를 자식 프로세스로 관리한다.
+
+### 배포 파일 및 경로
+
+- 저장소 유닛: systemd/dcu-launchd.service
+- 설치 디렉터리: /usr/local/libexec/dcu-launchd/
+- 실행 파일: launchd 및 diagd (동일 디렉터리)
+- systemd 서비스: dcu-launchd.service
+- 서비스 계정: dcu-diagd (비특권 전용 계정)
+
+기존 dcu-diagd-test.service 및 /usr/local/libexec/dcu/diagd와 별도 경로를 사용한다. 기존 서비스를 덮어쓰거나 중단하지 않는다.
+
+### 현재 안전 실행 정책
+
+- DIAGD_DRY_RUN=1: 실제 reboot syscall 비활성화
+- DIAGD_BIND_ADDRESS=127.0.0.1: loopback에서만 listen
+- DIAGD_ALLOWED_CLIENT=127.0.0.1: loopback 클라이언트만 허용
+- CapabilityBoundingSet= 및 AmbientCapabilities=: 추가 capability 없음
+- NoNewPrivileges=true와 systemd 파일시스템/커널 보호 옵션 적용
+- 로그는 systemd journal로 수집
+
+따라서 이 유닛은 Ubuntu 부팅 시 launchd와 diagd를 자동 실행하지만, 현재 구성은 로컬 DRY-RUN 검증용이다. Windows LAN 원격 재부팅을 활성화하거나 실제 reboot 권한을 부여하는 설정이 아니다. 원격 운영 전에는 암호학적 인증과 최소 권한 reboot 경계가 별도로 구현되어야 한다.
+
+### 설치 및 확인
+
+빌드 후 실행 파일을 전용 디렉터리에 설치하고 systemd/dcu-launchd.service를 /etc/systemd/system/에 설치한다. 이후 다음 명령으로 등록·시작한다.
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now dcu-launchd.service
+systemctl is-enabled dcu-launchd.service
+systemctl is-active dcu-launchd.service
+journalctl -u dcu-launchd.service -n 50 --no-pager
+```
+
+systemctl enable은 다음 부팅 시 자동 시작을 등록한다. systemctl is-active는 현재 실행 상태를 확인한다. 실제 전체 재부팅을 통한 재기동 검증은 별도 개발 장비 승인 후 수행한다.
+
+---
+
+## diagd HMAC 인증 및 최소 권한 기준
+
+
+
+### 3. diagd 현재 인증 프로토콜
+
+기존 ASCII `0` 단일 바이트 방식은 이전 프로토타입이다. 현재 기능 브랜치의 Windows 클라이언트와 diagd 구현 기준은 HMAC-SHA-256 challenge-response다.
+
+1. 클라이언트가 `DCU1 HELLO\n`을 보낸다.
+2. 서버 helper가 CSPRNG 기반 256-bit nonce 및 timestamp를 포함한 `DCU1 CHALLENGE <issued_at> <nonce_hex>\n`을 반환한다.
+3. Windows 클라이언트는 DPAPI CurrentUser로 보호한 32-byte secret을 복호화한다.
+4. canonical payload `DCU1\n<client_id>\n<issued_at>\n<nonce_hex>\nreboot\n`의 HMAC-SHA-256을 계산해 `DCU1 AUTH <client_id> <mac_hex>\n`을 보낸다.
+5. helper는 30초 challenge 유효기간, MAC 형식, constant-time MAC 비교 및 root 소유 replay 상태를 검사한다.
+6. 기본 helper는 인증 성공 후에도 `DRY-RUN`만 반환한다. 실제 reboot 활성화 define은 기본 CMake 구성에 없다.
+
+IP allow-list는 보조 네트워크 필터일 뿐 인증 수단이 아니다. TLS/서버 인증, rate limiting, 다중 credential 관리 및 키 교체 자동화는 아직 별도 과제다.
+
+### 4. 최소 권한 경계
+
+- diagd는 일반 전용 서비스 계정으로 실행한다.
+- diagd는 HMAC secret 파일을 직접 읽지 않는다.
+- helper는 고정 경로에서 인수 없이 호출한다. diagd의 sudo 권한은 이 helper 단일 명령으로 제한한다.
+- secret은 Ubuntu root 소유 mode 0600 파일에 둔다.
+- replay 상태는 root 소유 제한 디렉터리에서 관리한다.
+- secret setter는 관리자 전용이며 diagd 계정에 권한을 주지 않는다.
+- 기본값은 DRY-RUN/fail-closed다. 인증 및 권한 경계 검증 전 실제 reboot를 활성화하지 않는다.
+
+설치 스크립트는 서비스 계정명과 root 계정 여부를 확인하고, sudoers 임시 파일을 `visudo -cf`로 검사한 뒤 설치한다. 기존 sudoers 파일이 다르면 자동 덮어쓰지 않는다. secret setter는 정확히 32-byte 입력 뒤 EOF를 요구한다.
+
+### 5. Windows 단일 BAT 기준
+
+정식 실행 파일은 `diagd/tools/diagd-reboot.bat`다.
+
+- 별도 PS1 파일 없이 Windows PowerShell 5.1 인라인 코드를 사용한다.
+- Ubuntu 호스트와 TCP 포트를 입력받는다.
+- `%LOCALAPPDATA%\DCU\diagd.key.dpapi`의 DPAPI CurrentUser 자격 증명을 읽는다.
+- challenge-response를 수행하고 서버 응답 `DRY-RUN` / `REBOOTING` / 거부·오류를 구분한다.
+- 전송 전에 `REBOOT` 명시 확인을 요구한다.
+- 확인 문구는 오발송 방지용이며 인증을 대체하지 않는다.
+
+최초 등록은 `diagd/tools/diagd-register.bat`를 사용하도록 작성되어 있다. 등록 BAT는 CSPRNG secret 생성, SSH/SCP 전송, Ubuntu 관리자 setter 호출 및 DPAPI 저장을 시도한다. 이 최초 등록 흐름은 실제 Windows PowerShell 5.1 환경에서 아직 실행 검증되지 않았으므로 운영 credential 등록에 사용하기 전에 별도 테스트가 필요하다.
+
+### 6. 현재 검증 결과 (2026-12-13)
+
+Ubuntu 별도 작업 clone에서 다음을 확인했다.
+
+- diagd 및 HMAC helper CMake 빌드 성공
+- launchd CMake 빌드 성공
+- diagd protocol self-test 통과
+- secret 파일이 없는 조건에서 helper가 `AUTH-FAILED`, 종료 코드 2로 fail-closed 종료
+- 기본 helper 바이너리에 실제 `reboot` 심볼이 없음
+- installer 및 secret setter의 `bash -n` 통과
+- `git diff --check` 통과
+- 설치 스크립트 서비스 계정 검사, sudoers 임시 파일 검증, secret setter trailing-input 거부 로직 반영
+
+검증은 `feat/diagd-hmac-auth-reboot-helper`의 별도 clone에서 수행했다. 기존 `~/DCU`와 운영 서비스는 변경하지 않았다.
+
+### 7. 아직 미완료인 검증 및 운영 작업
+
+- Windows PowerShell 5.1에서 최신 등록 BAT 및 요청 BAT 실행
+- Windows DPAPI 자격 증명 등록·복구 및 실패 시 정리 확인
+- Windows BAT와 Ubuntu helper 간 실제 challenge-response end-to-end
+- 만료, nonce 재사용, 잘못된 MAC, 잘못된 client ID, 동시 요청 및 IP 거부 테스트
+- Ubuntu helper 설치, 실제 전용 서비스 계정과 sudoers 권한 확인, secret provisioning
+- TLS/서버 인증, rate limiting, 다중 credential 및 키 교체/폐기 절차
+- 실제 reboot 활성화 및 실제 재부팅 시험
+
+위 항목이 끝나기 전에는 운영 설치 또는 실제 reboot 준비 완료로 간주하지 않는다. 운영 launchd/diagd, sudoers, secret 파일, 부팅 설정은 별도 승인 없이 변경하지 않는다.
+
+### 8. 검증·배포 원칙
+
+- Windows BAT 실행과 Ubuntu helper 설치를 분리한다.
+- BAT의 취소/입력 검증, 로컬 PowerShell 구문, 안전한 loopback 오류 경로, 실제 Ubuntu DRY-RUN 통합을 각각 구분해 기록한다.
+- 실제 Ubuntu 대상에 요청을 보내기 전 서버의 DRY-RUN 상태와 대상 identity를 확인한다.
+- 인증 성공 및 `DRY-RUN` 응답만으로 실제 재부팅 기능이 검증되었다고 표현하지 않는다.
+- 실제 reboot는 별도 승인 및 개발 장비의 안전 조건 확인 후에만 수행한다.
+- 날짜별 진행 과정은 `logs/YYYY-MM-DD.md`, 누적 설계·운영 기준은 이 문서에 반영한다.
+
+### 9. 관련 파일
+
+- `launchd/src/main.c`: diagd 감독 및 중복 복구
+- `launchd/SPEC.md`: launchd 상세 명세
+- `diagd/src/main.c`: TCP listener 및 helper relay
+- `diagd/src/reboot_helper.c`: HMAC challenge 검증, nonce replay 방지 및 기본 DRY-RUN
+- `diagd/CMakeLists.txt`: diagd/helper 빌드
+- `diagd/tools/diagd-register.bat`: 최초 credential 등록 초안
+- `diagd/tools/diagd-reboot.bat`: Windows 단일 BAT 클라이언트
+- `diagd/tools/install-diagd-security.sh`: helper 및 제한 sudoers 설치
+- `diagd/tools/dcu-diagd-set-secret`: 관리자 전용 secret setter
+- `diagd/spec.md`: diagd 프로토콜 및 요구사항
+- `logs/YYYY-MM-DD.md`: 날짜별 구현·테스트 이력
+
+
+### 10. Windows BAT 실행 점검 결과 (2026-12-13)
+
+- 현재 기능 브랜치의 최신 `diagd/tools/diagd-reboot.bat`를 임시 위치에서 Windows CMD로 실행했다. SHA-256: `0c071e2defbadeb412c0dd1fef6e8bf7265f4728cdab9072ef668da967890824`.
+- 기존 Windows 폴더에 있던 BAT 사본은 현재 HMAC 기능 브랜치보다 오래된 프로토콜이므로 실행하지 않았다.
+- credential 파일이 없는 조건에서 최신 BAT는 안내 메시지를 출력하고 exit code 2로 fail-closed 종료했다. 이 경로는 네트워크 요청을 보내지 않았다.
+- 임시 credential 존재 조건에서 사용자 확인에 `NO`를 입력했을 때 `Cancelled.` 및 exit code 0을 확인했다. 네트워크 요청은 보내지 않았다.
+- 임시 테스트 credential과 폴더는 정리했고, 사후 확인에서 테스트 디렉터리 잔여물이 없었다.
+- Windows PowerShell inline HMAC network 경로와 DPAPI unprotect는 Local Commander supervisor가 `WIN32_5`로 PowerShell 테스트 실행을 거부해 검증되지 않았다. unknown 작업은 재전송하지 않았다.
+- 최초 등록 BAT는 Ubuntu secret provisioning을 수행할 수 있으므로 실행하지 않았다.
+
+**현재 판정:** Windows BAT의 CMD 진입, credential 누락 보호, 사용자 취소 흐름만 검증됨. PowerShell 5.1/DPAPI/HMAC handshake, Ubuntu 통합 및 실제 reboot는 미검증.
+
+### 12. Replay 상태 원자성 및 helper 실행 시간 제한 보강 (2026-12-13)
+
+- 기존 replay DB 갱신은 파일을 먼저 truncate한 뒤 다시 기록하는 방식이어서 기록 도중 프로세스 종료·전원 장애가 발생하면 replay 상태가 손상될 수 있었다.
+- replay DB와 별개인 root 전용 안정 잠금 파일을 사용하고, 잠금 하에서 기존 DB를 엄격히 파싱한 뒤 같은 디렉터리의 임시 파일에 기록·fsync하고 원자적 rename으로 교체하도록 변경했다. 디렉터리도 fsync한다.
+- replay DB의 잘못된 행, 불완전한 마지막 행, 잘못된 hex, 미래 timestamp, 비정규 파일, 소유자/권한 오류 및 크기 초과는 무시하지 않고 인증 실패로 처리한다. 만료된 정상 행만 정리한다.
+- diagd의 helper pipe 응답 대기와 클라이언트 프레임 읽기에 monotonic deadline 기반 제한 시간을 적용했다. helper 종료도 bounded wait 후 필요하면 해당 child만 종료·회수한다. 결과 문자열만으로 성공을 응답하지 않고 helper의 정상 종료 코드까지 확인한다.
+- 이 변경은 기능 브랜치의 소스에 반영되었지만, 현재 Windows Local Commander 연결이 다시 offline으로 전환되어 Ubuntu pull/build 및 runtime 검증은 아직 수행하지 못했다. 기존 운영 서비스, helper 설치, sudoers, secret 및 DRY-RUN 설정은 변경하지 않았다.
+- 다음 검증은 별도 worktree/build 디렉터리에서 diagd/helper/launchd 빌드, protocol self-test, secret 미설치 fail-closed, 기본 helper에 reboot 심볼이 없는지 확인하는 것이다. 이후 replay DB malformed/duplicate/atomic recovery 및 helper timeout 경로를 별도 검증한다.
+
+### helper child timeout cleanup (2026-12-13) 보강
+
+- helper 응답/종료 timeout 후 기존 blocking `waitpid(..., 0)` cleanup은 SIGKILL 이후에도 무기한 대기할 수 있어 bounded cleanup으로 변경했다.
+- cleanup은 해당 helper PID에만 SIGKILL을 보내고 `waitpid(WNOHANG)`을 monotonic deadline 동안 polling한다.
+- 기한 내 회수되지 않은 단일 child PID는 pending 상태로 보관한다. pending child가 살아 있는 동안 새 helper 실행 요청은 `UNAVAILABLE`로 거부해 child가 중첩되지 않도록 한다.
+- listener loop에서 pending child를 주기적으로 회수한다. ECHILD는 이미 child가 회수되었거나 더 이상 wait 대상이 아님을 의미하므로 해당 PID에 추가 kill을 보내지 않는다.
+- 이 코드는 기능 브랜치에 반영되었으나 Ubuntu build/runtime 검증 전이다.
+
+---
+
+## 원격 브랜치 통합 기준 (2026-12-13)
+
+- 여러 기능/문서 브랜치의 변경은 `integration/merge-all-branches-2026-12-13`에서 `origin/main` 기준으로 통합했다. 이 통합 브랜치는 충돌 해결 및 빌드 검증을 위한 별도 작업 브랜치이며, `main` 반영 완료를 의미하지 않는다.
+- 현재 diagd 클라이언트/서버 기준은 `DCU1` HMAC-SHA-256 challenge-response 및 root 전용 helper다. 이전 `DCU-REBOOT-V1` challenge 방식과 ASCII 단일 바이트 `0` 방식은 역사적 구현이다.
+- 기본 CMake 구성은 diagd의 명시적 reboot compile path를 포함할 수 있지만, reboot helper 자체는 `DCU_ENABLE_REAL_REBOOT`가 별도로 정의되지 않는 한 fail-closed DRY-RUN으로 유지한다. 인증 구현과 실제 reboot 권한 활성화는 별개다.
+- 구형 V1 systemd reboot unit/sudoers 템플릿과 V1 protocol probe는 legacy로 표시했다. 현재 helper 설치 스크립트와 혼용하거나 운영 장비에 적용하지 않는다.
+- 현재 확인된 검증: diagd/helper 및 launchd 빌드, diagd protocol self-test, helper의 인증 정보 누락 fail-closed, 기본 helper의 reboot 심볼 부재, 셸 스크립트 구문 검사.
+- 미완료 검증: 유효 HMAC end-to-end 및 replay 경합/손상 테스트, helper timeout 런타임, Windows DPAPI/PowerShell 5.1, 실제 운영 provisioning 및 실제 reboot.
+- 통합 작업 중 운영 서비스, sudoers, secret, capability, 방화벽 또는 기존 빌드 디렉터리를 변경하지 않았다.

@@ -323,3 +323,163 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - 이 변경은 컴파일 경로 활성화이며, 실행 시 실제 재부팅을 자동 허용한다는 뜻은 아니다. `diagd/src/main.c`의 fail-closed 런타임 기본값은 계속 `DIAGD_DRY_RUN=1`과 동일하게 DRY-RUN이다.
 - 실제 syscall 실행은 실행 환경에서 명시적으로 `DIAGD_DRY_RUN=0`을 설정해야 하며, 프로세스에는 OS가 요구하는 재부팅 권한이 별도로 있어야 한다. 권한이 없으면 syscall은 실패한다.
 - 현재 프로토콜은 단일 IP allow-list만 사용하고 암호학적 인증·전송 암호화가 없다. 기본 빌드에 syscall 코드가 포함되는 만큼, daemon을 LAN에 노출하거나 DRY-RUN을 해제하기 전에 인증 및 최소 권한 경계를 별도로 검토해야 한다.
+
+
+## 기본 CMake ON 빌드 및 Ubuntu 재부팅 재검증 (2026-12-13)
+
+- GitHub main의 기본 CMake 설정을 별도 옵션 override 없이 Ubuntu에서 구성·빌드했다. `DIAGD_ENABLE_REAL_REBOOT:BOOL=ON`을 CMakeCache에서 확인했고 `diagd --self-test`가 통과했다.
+- 기존 실험 clone에는 실행 가능한 diagd 바이너리가 없어 삭제하지 않았다. 신규 main clone의 격리 바이너리만 별도 TCP 포트 47002에서 시험했다.
+- 시험 시 `DIAGD_DRY_RUN=0`과 단일 관리 클라이언트 allow-list를 설정하고, 시험 바이너리에만 `CAP_SYS_BOOT`을 임시 부여했다. daemon은 일반 사용자 권한으로 실행했다.
+- Windows PowerShell TCP 클라이언트가 ASCII `0`을 보내고 송신 half-close를 수행했다. `REBOOTING` 응답, SSH 재접속, 새 커널 boot ID 및 부팅 시각으로 실제 Ubuntu 전체 재부팅을 확인했다.
+- 재부팅 후 시험 바이너리의 임시 capability를 제거했으며 시험 프로세스와 TCP 47002 listener가 남아 있지 않음을 확인했다.
+- Windows BAT 자체 대화형 실행, 부팅 후 launchd/diagd 자동 기동, 암호학적 인증 및 전송 암호화는 이번 시험에서 검증하지 않았다.
+- 운영 launchd/systemd, sudoers 및 방화벽 설정은 변경하지 않았다. 이 시험은 개발용 격리 바이너리의 기능 검증이며 운영 배포 승인을 의미하지 않는다.
+
+---
+
+## HMAC 인증 구현 및 hardening 이력
+
+## 17. 확정된 인증 프로토콜 및 최소 권한 경계 설계 (2026-12-13)
+
+사용자는 최초 설치 시 Ubuntu 관리자 인증을 한 번 수행해 클라이언트 자격 증명을 등록하고, 이후에는 Windows BAT만 실행하는 운영 흐름을 승인했다. 아래 설계는 기능 브랜치의 소스에 구현되었으나 Ubuntu 운영 환경에 설치·provisioning되었다는 뜻은 아니다.
+
+### 인증 프로토콜
+
+- TCP 연결 후 클라이언트가 `DCU1 HELLO\n`을 보낸다.
+- 서버는 OS CSPRNG로 생성한 256-bit nonce와 서버 발급 Unix timestamp를 `DCU1 CHALLENGE <issued_at> <nonce_hex>\n` 형식으로 반환한다.
+- 클라이언트는 DPAPI로 보호된 client ID와 256-bit 공유 비밀을 사용해 다음 canonical UTF-8 payload의 HMAC-SHA-256을 계산한다: `DCU1\n<client_id>\n<issued_at>\n<nonce_hex>\nreboot\n`.
+- 클라이언트는 `DCU1 AUTH <client_id> <mac_hex>\n`을 전송한다. 프레임 길이, 필드 수, hex 길이, client ID 문자 집합을 엄격히 검증한다.
+- 서버는 연결별로 한 번만 AUTH를 받고, 30초가 지난 challenge는 거부한다. MAC 및 nonce 원문은 로그에 기록하지 않는다.
+- IP allow-list는 인증 전 연결을 줄이는 보조 필터로 유지한다. IP 일치만으로 인증된 것으로 처리하지 않는다.
+
+### root 전용 비밀과 helper 경계
+
+- 네트워크 데몬 `diagd`는 일반 전용 계정으로 실행하며 HMAC 비밀 파일을 직접 읽지 않는다.
+- HMAC 비밀은 Ubuntu의 root 소유 mode 0600 파일에 보관한다.
+- diagd는 고정 경로의 단일 목적 helper만 인수 없이 호출한다. helper는 stdin의 고정 형식 인증 자료만 읽으며 임의 경로·명령·셸 입력을 받지 않는다.
+- helper는 root 전용 비밀을 읽고 HMAC-SHA-256을 검증하며, constant-time MAC 비교를 사용한다. client ID, timestamp, nonce, 명령 및 프로토콜 버전이 모두 MAC에 결합되어야 한다.
+- helper는 root 소유의 제한된 replay 상태를 잠금과 원자적 갱신으로 관리해 이미 사용된 nonce를 거부한다. 만료된 nonce만 정리하고 저장량 상한을 둔다.
+- helper는 인증 성공 후에도 기본 DRY-RUN이면 reboot syscall을 호출하지 않는다. 실제 재부팅 경로는 별도 빌드/설치 및 명시적 운영 승인 전까지 비활성화한다.
+- sudoers 또는 동등한 권한 위임은 전용 diagd 계정이 고정 helper를 인수 없이 실행하는 한 가지 동작만 허용한다. diagd/launchd 자체에 root, CAP_SYS_BOOT 또는 광범위한 sudo 권한을 부여하지 않는다.
+- helper, 비밀 파일, replay 상태, sudoers 규칙은 root 소유와 최소 접근 권한을 검사하며 설치 실패 시 fail-closed로 중단한다.
+
+### Windows 최초 등록 및 반복 실행
+
+- 최초 등록 BAT는 Windows CSPRNG로 공유 비밀을 생성하고 DPAPI CurrentUser로 보호해 저장한다.
+- 등록 중 공유 비밀은 SSH/SCP 암호화 전송만 사용한다. 비밀을 명령행 인수, 셸 명령 문자열, Git, 로그 또는 콘솔에 출력하지 않는다. 임시 평문 파일은 최소 권한으로 생성하고 성공·실패 모두 정리한다.
+- Ubuntu 측 root 설치 단계에서 secret을 root 소유 mode 0600으로 설치하고 helper·sudoers·replay 디렉터리를 설정한다. 이 관리자 인증은 최초 등록/설치 때만 필요하다.
+- 이후 reboot BAT는 DPAPI 자격 증명을 읽어 challenge-response를 수행하고, 실행 전 대상 및 재부팅 확인을 표시한다. 별도 PS1 파일 없이 단일 BAT로 동작한다.
+- 키 재등록·폐기 및 Windows 프로필 변경 시의 복구 절차를 문서화한다.
+
+### 구현 및 검증 순서
+
+1. 별도 기능 브랜치에서 프로토콜 공통 규약, helper, diagd 연동, Windows 최초 등록/실행 BAT를 함께 구현한다.
+2. 인증 성공/실패, MAC 변조, client ID 불일치, 만료, nonce 재사용, 잘못된 프레임, rate limit, secret 권한, helper 부재 및 권한 거부를 검증한다.
+3. Ubuntu 별도 작업 clone에서 기본 DRY-RUN 빌드와 loopback/LAN 통합 검증을 수행한다.
+4. 설치·등록 자동화는 별도 검토 후 실행한다. 운영 launchd/diagd를 임의로 중단하거나 교체하지 않는다.
+5. 실제 reboot 활성화와 실제 재부팅 시험은 위 검증 완료 후 별도 승인 없이는 수행하지 않는다.
+
+이 절의 설계는 17~20절의 기능 브랜치 구현으로 이어졌다. 실제 운영 설치·secret provisioning 및 최신 hardening 검증 상태는 20절을 기준으로 한다.
+
+## 18. HMAC helper 최초 구현 이력 (2026-12-13; superseded by sections 19-21)
+
+기능 브랜치에 다음 구현 파일을 추가했다.
+- `diagd/src/main.c`: `DCU1 HELLO` 요청을 받고 helper를 sudo로 실행해 challenge/auth 프레임을 중계한다. diagd는 공유 비밀을 읽지 않는다.
+- `diagd/src/reboot_helper.c`: root 전용 32-byte secret을 읽고 OS CSPRNG nonce를 발급한다. HMAC-SHA-256, 30초 challenge 만료, constant-time 비교, nonce replay 기록을 수행한다.
+- `diagd/CMakeLists.txt`: OpenSSL Crypto 의존성과 helper 빌드 타깃을 추가했다.
+- `diagd/tools/install-diagd-security.sh`: helper 설치, root 전용 replay 디렉터리 생성, 지정된 diagd 계정에 고정 helper만 허용하는 sudoers 규칙을 설치한다.
+- `diagd/tools/dcu-diagd-set-secret`: 관리자 실행으로 SSH stdin을 통해 전달된 32-byte 키를 root 전용 파일에 설치한다.
+- `diagd/tools/diagd-register.bat`: Windows CSPRNG로 키를 생성하고 SSH/SCP로 전송한 뒤 DPAPI CurrentUser로 보호해 저장한다.
+- `diagd/tools/diagd-reboot.bat`: HMAC challenge-response 클라이언트로 교체했다.
+
+중요한 제한:
+- 이 절은 최초 구현 당시의 상태 기록이다. 최신 코드 및 검증 범위는 18~20절에 정리한다.
+- 기존 운영 launchd/diagd 프로세스에 적용하거나 재시작하지 않았다.
+- Windows PowerShell 5.1 및 end-to-end 인증 테스트는 여전히 미검증이다.
+- Ubuntu helper 설치, sudoers 적용 및 secret provisioning은 수행하지 않았다.
+- 이 코드는 기능 브랜치 상태이며 운영 설치 대상으로 간주하지 않는다.
+
+
+### 추가 구현 메모
+- replay 파일은 root 전용 잠금 하에 읽기·갱신하며 만료된 nonce 항목을 정리한다. replay 상태 파일은 1 MiB를 넘으면 fail-closed로 처리한다.
+- 설치 스크립트는 diagd 계정에 인수 없는 helper 실행만 허용한다. secret setter는 root 소유 관리자 실행 파일로 별도 설치하며 diagd 계정에는 setter 권한을 주지 않는다.
+- 구현에는 아직 인증 실패 rate limit, 다중 client credential 관리, 키 교체 자동화 및 서버 인증서 기반 전송 보호가 포함되지 않았다. 운영 투입 전 추가 검토가 필요하다.
+
+
+## 19. HMAC 구현 코드 및 Ubuntu 빌드 상태 (2026-12-13)
+
+이 절은 앞선 ASCII `0` 프로토콜 설명과 인증 설계 초안을 보완하는 현재 기능 브랜치의 구현 상태다.
+
+### 현재 코드 경로
+
+- TCP 클라이언트는 `DCU1 HELLO\n`을 보내고, 서버는 helper가 생성한 `DCU1 CHALLENGE <issued_at> <nonce_hex>\n`을 중계한다.
+- 클라이언트는 `DCU1 AUTH windows-admin <mac_hex>\n`을 반환한다.
+- helper는 root 전용 32-byte secret을 읽고 HMAC-SHA-256, 30초 challenge 유효기간, constant-time MAC 비교 및 root 소유 nonce replay 상태를 검증한다.
+- diagd는 secret 파일을 직접 읽지 않고 고정 경로 helper를 인수 없이 `sudo -n`으로 실행한다.
+- 기본 빌드에서는 `DCU_ENABLE_REAL_REBOOT`가 정의되지 않으며 helper의 인증 성공 결과는 `DRY-RUN`이다.
+- diagd self-test는 HELLO 프레임과 포트 경계값을 검사한다.
+
+### Ubuntu에서 확인된 결과
+
+- 기능 브랜치 `feat/diagd-hmac-auth-reboot-helper`를 별도 신규 clone에 체크아웃했다.
+- 첫 빌드에서 CMake runtime output 경로 변수 escaping 오류를 발견해 수정했다.
+- diagd, reboot helper 및 launchd의 CMake 빌드가 성공했다.
+- diagd protocol self-test 통과를 확인했다.
+- secret 파일이 없는 상태에서 helper가 `AUTH-FAILED`와 종료 코드 2로 fail-closed 종료하는 것을 확인했다.
+- 기본 helper 바이너리의 미해결 심볼 검사에서 실제 `reboot` 심볼이 없음을 확인했다.
+- 설치 스크립트와 secret setter의 `bash -n`, Git diff whitespace 검사를 통과했다.
+
+### 아직 완료되지 않은 항목
+
+- Ubuntu helper 설치, 전용 서비스 계정 및 sudoers 권한 구성, secret provisioning은 수행하지 않았다.
+- Windows PowerShell 5.1 등록 BAT 및 요청 BAT의 실제 실행은 검증하지 않았다.
+- secret이 설치된 환경에서 challenge-response end-to-end, nonce 재사용·만료, 잘못된 MAC, 동시 요청 및 IP 거부 통합 테스트는 미수행이다.
+- TLS/서버 인증, rate limiting, 다중 client credential, 키 교체·폐기 자동화는 구현되지 않았다.
+- 현재 설치 스크립트의 sudoers 원자적 설치/복구와 secret setter의 입력 길이 초과 거부를 추가 점검해야 한다.
+- 운영 launchd/diagd, systemd, sudoers, secret 파일 및 실제 재부팅 상태는 변경하지 않았다.
+
+이 구현은 빌드와 제한된 fail-closed 확인까지 완료된 기능 브랜치 초안이다. 운영 설치 또는 실제 재부팅 준비 완료로 간주하지 않는다.
+
+
+### 후속 스크립트 점검 반영
+
+- 설치 스크립트는 서비스 계정명 검증 및 root 계정 거부를 수행한다.
+- sudoers 규칙은 임시 파일에 기록하고 `visudo -cf`로 검증한 뒤 원자적으로 설치한다. 기존 파일 내용이 다르면 자동 덮어쓰기를 거부한다.
+- secret setter는 입력이 정확히 32-byte이고 EOF로 끝나는지 확인한다.
+- 위 변경은 Ubuntu에서 셸 문법 검사와 코드 diff 검사를 통과했다. 실제 root 설치·secret provisioning은 아직 수행하지 않았다.
+
+
+## 20. Replay DB 원자적 갱신 및 helper timeout 요구사항 (2026-12-13)
+
+- replay DB는 안정된 별도 lock file을 대상으로 flock(LOCK_EX)를 수행해 동시 요청을 직렬화한다. DB 파일 자체를 잠금 대상으로 사용하면 atomic rename 이후 서로 다른 inode를 잠그는 경쟁이 생길 수 있으므로 사용하지 않는다.
+- 기존 DB는 root 소유 regular file, 제한된 mode, 1 MiB 이하인지 검사한다. 모든 행은 정확한 decimal timestamp, 공백, 64자리 lowercase hex nonce, LF 형식이어야 한다. malformed/truncated 행, 미래 timestamp, 비정규 파일, 소유자·권한 오류는 모두 fail-closed 처리한다.
+- 만료된 정상 nonce만 제거한다. 새 DB는 같은 root 전용 디렉터리에 O_EXCL|O_NOFOLLOW 임시 파일로 생성하고 mode 0600, fsync(file), renameat, fsync(directory) 순서로 원자 교체한다. stable lock은 교체 전후 동일 inode로 유지한다.
+- diagd의 socket/pipe line read는 monotonic deadline을 사용해 byte trickle로 타임아웃을 무력화할 수 없게 한다. helper 응답 대기 및 child 종료 대기는 유한 시간으로 제한한다.
+- helper가 시간 내 종료하지 않으면 해당 helper child에만 SIGKILL을 보내고 bounded waitpid(WNOHANG)로 회수를 시도한다. 아직 회수되지 않은 child는 pending으로 추적하고, 종료가 확인될 때까지 새 helper 요청을 거부하며 listener loop에서 주기적으로 회수한다. helper 결과 문자열뿐 아니라 child exit status가 0인지 확인한 후에만 DRY-RUN 또는 REBOOTING 응답을 전달한다.
+- 위 보강 코드는 기능 브랜치에 반영되었으나 현재 Ubuntu 빌드/런타임 검증 전이다. 실제 운영 설치, secret provisioning, sudoers 변경 및 실제 reboot는 수행하지 않았다.
+
+
+## 21. Current authoritative protocol and hardening status (2026-12-13)
+
+### Active request flow
+
+- The active client protocol is DCU1 line-framed challenge-response: client sends `DCU1 HELLO`, helper emits `DCU1 CHALLENGE <issued_at> <nonce_hex>`, and client returns `DCU1 AUTH <client_id> <mac_hex>`.
+- HMAC-SHA-256 covers the protocol version, fixed client ID, helper-issued timestamp, 256-bit nonce and fixed `reboot` action. MAC comparison is constant-time; challenge age is limited to 30 seconds.
+- `DIAGD_ALLOWED_CLIENT` is an additional single-IPv4 allow-list, not a substitute for HMAC. Unset allow-list defaults to loopback-only.
+- diagd does not read the root secret. It invokes only the fixed helper path with no arguments through non-interactive sudo. The helper validates root-owned secret and replay-state files.
+- Default helper builds omit `DCU_ENABLE_REAL_REBOOT`; successful authentication returns `DRY-RUN`. Real reboot remains compile-time gated and is not enabled in the current branch.
+
+### Replay state and child lifecycle hardening
+
+- Replay records are strictly parsed. Malformed/truncated rows, future timestamps, oversized state, symlinks, non-regular files and owner/mode violations fail closed.
+- A separate stable lock file serializes updates. The replay DB is rewritten to a same-directory exclusive temporary file, fsynced, atomically renamed, and followed by directory fsync.
+- Socket and helper-pipe line reads use monotonic deadlines and bounded frame sizes.
+- Helper completion is checked with bounded `waitpid(WNOHANG)` polling. On timeout/error, only that helper child is sent SIGKILL; cleanup itself does not block indefinitely. If it has not yet been reaped, the pending child is tracked and new helper requests are refused until it exits; the listener loop periodically reaps it.
+- A success response is forwarded only if the helper returns an allowed result and exits with status zero.
+
+### Verification boundary
+
+- Earlier revisions of this feature branch passed Ubuntu CMake builds, launchd build, protocol self-test, shell syntax checks and the missing-secret fail-closed helper check. Those results do not prove the latest replay-store and child-lifecycle changes compile or run.
+- Latest source changes have not yet been built or runtime-tested because the approved Windows-to-Ubuntu SSH paths currently time out. The Windows Local Commander itself is online.
+- Windows BAT CMD entry, missing-credential fail-closed and cancellation paths were previously checked. PowerShell 5.1 DPAPI unprotect, authenticated network exchange, malformed replay DB, duplicate nonce, concurrent replay updates and helper timeout runtime tests remain outstanding.
+- Helper installation, sudoers modification, secret provisioning, production service replacement and actual reboot were not performed. The existing Ubuntu service remains outside this feature branch and must not be modified as part of build verification.

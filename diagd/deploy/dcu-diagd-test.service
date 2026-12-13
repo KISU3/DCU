@@ -1,0 +1,30 @@
+# LEGACY DCU-REBOOT-V1 test unit. Not part of the current DCU1 helper deployment.
+[Unit]
+Description=DCU authenticated reboot test daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dcu-diagd
+Group=dcu-diagd
+EnvironmentFile=/etc/dcu/diagd-test.env
+ExecStart=/usr/local/libexec/dcu/diagd
+Restart=on-failure
+RestartSec=2
+UMask=0077
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target
