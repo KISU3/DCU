@@ -757,3 +757,6 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - PowerShell 내 SCP/SSH 실행은 native executable 호출에 인수를 개별 전달하고, SSH 원격 명령은 하나의 문자열 인수로 전달한다.
 - 등록 흐름은 32바이트 CSPRNG 비밀 생성 → SCP 임시 업로드 → Ubuntu root setter → Windows DPAPI CurrentUser 보호 저장 순서를 유지한다. 비밀값은 콘솔·로그·저장소에 출력하지 않는다.
 - BAT 수정 후 Windows PowerShell 5.1 parser 및 실제 등록 흐름을 검증하기 전까지 운영 검증 완료로 표시하지 않는다.
+
+
+- 2026-12-14 후속 수정: PowerShell 문자열 리터럴을 double-quoted 형태로 통일하고 SSH 원격 명령의 셸 변수 확장을 제거해 quoting 복잡도를 더 낮췄다. Ubuntu setter 성공 뒤 임시 업로드 파일을 삭제하는 `&&` 체인을 사용한다. Windows PowerShell 5.1에서 실기동 검증하기 전까지 검증 완료로 간주하지 않는다.
