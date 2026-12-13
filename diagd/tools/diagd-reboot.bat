@@ -9,9 +9,12 @@ echo WARNING: This may reboot the entire remote Ubuntu system.
 echo Only use this on your trusted private LAN.
 echo.
 
-set "DIAGD_HOST=192.168.45.222"
-set /p "DIAGD_HOST_INPUT=Ubuntu IPv4 address [%DIAGD_HOST%]: "
-if not "%DIAGD_HOST_INPUT%"=="" set "DIAGD_HOST=%DIAGD_HOST_INPUT%"
+set /p "DIAGD_HOST=Ubuntu IPv4 address: "
+if not defined DIAGD_HOST (
+    echo [ERROR] Ubuntu host is required.
+    pause
+    exit /b 1
+)
 
 set "DIAGD_PORT=47000"
 set /p "DIAGD_PORT_INPUT=TCP port [%DIAGD_PORT%]: "
@@ -19,7 +22,7 @@ if not "%DIAGD_PORT_INPUT%"=="" set "DIAGD_PORT=%DIAGD_PORT_INPUT%"
 
 echo.
 echo Target: %DIAGD_HOST%:%DIAGD_PORT%
-echo Allowed Windows client address configured on Ubuntu: 192.168.45.156
+echo The Ubuntu server must allow the reserved Windows client IPv4 address.
 echo Command: ASCII 0 (full system reboot request)
 echo.
 set "DIAGD_CONFIRM="
