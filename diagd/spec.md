@@ -351,3 +351,13 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - sudoers 규칙은 임시 파일에 기록하고 `visudo -cf`로 검증한 뒤 원자적으로 설치한다. 기존 파일 내용이 다르면 자동 덮어쓰기를 거부한다.
 - secret setter는 입력이 정확히 32-byte이고 EOF로 끝나는지 확인한다.
 - 위 변경은 Ubuntu에서 셸 문법 검사와 코드 diff 검사를 통과했다. 실제 root 설치·secret provisioning은 아직 수행하지 않았다.
+
+
+## 19. Replay DB 원자적 갱신 및 helper timeout 요구사항 (2026-12-13)
+
+- replay DB는 안정된 별도 lock file을 대상으로 flock(LOCK_EX)를 수행해 동시 요청을 직렬화한다. DB 파일 자체를 잠금 대상으로 사용하면 atomic rename 이후 서로 다른 inode를 잠그는 경쟁이 생길 수 있으므로 사용하지 않는다.
+- 기존 DB는 root 소유 regular file, 제한된 mode, 1 MiB 이하인지 검사한다. 모든 행은 정확한 decimal timestamp, 공백, 64자리 lowercase hex nonce, LF 형식이어야 한다. malformed/truncated 행, 미래 timestamp, 비정규 파일, 소유자·권한 오류는 모두 fail-closed 처리한다.
+- 만료된 정상 nonce만 제거한다. 새 DB는 같은 root 전용 디렉터리에 O_EXCL|O_NOFOLLOW 임시 파일로 생성하고 mode 0600, fsync(file), renameat, fsync(directory) 순서로 원자 교체한다. stable lock은 교체 전후 동일 inode로 유지한다.
+- diagd의 socket/pipe line read는 monotonic deadline을 사용해 byte trickle로 타임아웃을 무력화할 수 없게 한다. helper 응답 대기 및 child 종료 대기는 유한 시간으로 제한한다.
+- helper가 시간 내 종료하지 않으면 해당 helper child만 강제 종료·회수하고 인증 실패 응답을 반환한다. helper 결과 문자열뿐 아니라 child exit status가 0인지 확인한 후에만 DRY-RUN 또는 REBOOTING 응답을 전달한다.
+- 위 보강 코드는 기능 브랜치에 반영되었으나 현재 Ubuntu 빌드/런타임 검증 전이다. 실제 운영 설치, secret provisioning, sudoers 변경 및 실제 reboot는 수행하지 않았다.
