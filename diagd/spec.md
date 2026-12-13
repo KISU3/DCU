@@ -302,3 +302,9 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - 기능 브랜치의 Ubuntu 빌드, 정적 분석, Windows PowerShell 5.1 실행 및 end-to-end 인증 테스트는 아직 수행하지 않았다.
 - 최초 등록은 Ubuntu에 설치 스크립트/helper를 먼저 배치하고 관리자 권한으로 설치한 뒤 BAT를 실행해야 한다. 서비스 계정은 secret setter 권한을 받지 않는다.
 - 이 코드는 구현 초안이며 테스트 전 운영 설치 대상으로 간주하지 않는다.
+
+
+### 추가 구현 메모
+- replay 파일은 root 전용 잠금 하에 읽기·갱신하며 만료된 nonce 항목을 정리한다. replay 상태 파일은 1 MiB를 넘으면 fail-closed로 처리한다.
+- 설치 스크립트는 diagd 계정에 인수 없는 helper 실행만 허용한다. secret setter는 root 소유 관리자 실행 파일로 별도 설치하며 diagd 계정에는 setter 권한을 주지 않는다.
+- 구현에는 아직 인증 실패 rate limit, 다중 client credential 관리, 키 교체 자동화 및 서버 인증서 기반 전송 보호가 포함되지 않았다. 운영 투입 전 추가 검토가 필요하다.
