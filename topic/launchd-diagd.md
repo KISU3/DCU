@@ -155,3 +155,11 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 
 - `diagd/spec.md`의 앞부분(목적, 현재 구현 범위, 통신 초안 및 초기 TCP 규약)은 ASCII 단일 바이트 `0` 프로토콜을 현재 동작처럼 설명하지만, PR #5의 소스는 `DCU1 HELLO/CHALLENGE/AUTH`를 사용한다. 이전 프로토콜을 역사적 설명으로 명확히 표시하고 현재 구현 절을 단일 기준으로 정리해야 한다.
 - `diagd/src/main.c`는 helper pipe 응답과 `waitpid`를 동기적으로 기다리며 helper 실행 제한 시간이 없다. helper 또는 replay lock이 멈추면 단일 accept loop가 새 연결 처리를 중단할 수 있으므로, bounded timeout·helper 종료·자식 회수 경로를 추가하고 DRY-RUN에서 검증해야 한다.
+
+
+## diagd helper 보안 상태 저장 및 실행 제한 요구사항 (2026-12-13)
+
+- Nonce replay DB는 DB 파일 자체가 아닌 별도 고정 lock inode를 잠가야 한다. DB 교체는 동일 디렉터리 내 임시 파일 생성 → 엄격한 소유자·모드 설정 → 전체 쓰기 → fsync(file) → renameat → fsync(directory) 순서로 원자적으로 반영한다.
+- 기존 replay DB는 regular file, 기대 소유자, 제한된 mode, 단일 hard link, 크기 상한을 검증한다. 기록 한 줄이라도 형식이 잘못되거나 잘린 경우 조용히 건너뛰지 않고 인증을 fail-closed 처리한다. 유효한 TTL 이내 nonce만 유지하고 동일 nonce 재사용은 거부한다.
+- diagd의 helper subprocess는 별도 process group에서 실행하고, challenge/result pipe read 및 child exit를 monotonic deadline으로 제한한다. timeout 시 process group을 종료하고 child를 회수하며, 단일 accept loop가 helper 정지로 무기한 멈추지 않도록 한다.
+- 위 항목은 검토 및 구현 요구사항이다. Local Commander 코드 변경 요청의 결과가 unknown으로 끝나 실제 파일 반영 여부가 확인되지 않았으므로 현재 구현 완료로 간주하지 않는다. 새 작업 복제본의 diff 확인 후 구현·빌드·DRY-RUN 검증을 진행한다.
