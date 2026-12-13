@@ -264,3 +264,11 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - 명시적 옵션(`DIAGD_ENABLE_REAL_REBOOT=ON`)으로도 CMake 빌드에 성공했고 parser self-test가 통과했다.
 - 두 빌드 모두 컴파일만 수행했다. 실제 재부팅 요청, capability 부여, launchd 운영 환경 변경은 하지 않았다.
 - TCP dry-run 통합 검증은 Local Commander의 실행 승인 상태가 완료되지 않아 아직 실행하지 않았다.
+
+### TCP DRY-RUN 통합 테스트 결과
+
+- 기존 Ubuntu 서비스가 TCP 47000을 이미 점유하고 있음을 확인했다. 해당 프로세스는 중단하거나 변경하지 않았다.
+- 실험 브랜치에서 빌드한 diagd를 별도 TCP 47002, loopback bind로 임시 실행해 충돌 없이 검증했다.
+- 정확한 ASCII `0` 요청은 `DRY-RUN` 응답을 반환했고 로그에서 reboot syscall을 생략했음을 확인했다.
+- 추가 바이트가 포함된 `01` 요청은 `INVALID` 응답을 반환했다.
+- 테스트용 임시 프로세스는 정상 종료했다. 실제 재부팅, 운영 서비스 변경, capability 부여는 수행하지 않았다.
