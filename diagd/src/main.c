@@ -184,8 +184,10 @@ static int terminate_child_bounded(pid_t pid, int timeout_ms)
 {
     if (pid <= 0) return 0;
 
-    if (kill(pid, SIGKILL) < 0 && errno != ESRCH)
+    if (kill(pid, SIGKILL) < 0 && errno != ESRCH) {
+        pending_child = pid;
         return -1;
+    }
 
     struct timespec deadline;
     if (clock_gettime(CLOCK_MONOTONIC, &deadline) < 0) {
@@ -240,6 +242,7 @@ static int wait_child_bounded(pid_t pid, int *status, int timeout_ms)
         if (result == pid) return 0;
         if (result < 0) {
             if (errno == EINTR) continue;
+            if (errno == ECHILD) return -1;
             int saved = errno;
             (void)terminate_child_bounded(pid, CHILD_EXIT_TIMEOUT_MS);
             errno = saved;
