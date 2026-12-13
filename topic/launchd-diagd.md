@@ -393,3 +393,41 @@ Windows에서 BAT 한 번으로 요청하고 Ubuntu 측은 launchd가 diagd를 �
 - 이 정책에서는 권한상 보이지 않는 동일 바이너리 인스턴스까지 탐지한다고 보장하지 않는다. 중복 방지는 접근 가능한 프로세스 집합에 한정된다.
 - 등록 앱 실행 파일 자체의 식별 실패(stat 실패 등)는 개별 PID 접근 거부와 구분해 해당 앱의 재실행을 보류하고 오류를 남긴다.
 - 이 문서 변경은 설계 기준 확정이다. launchd 소스 코드 수정 및 Ubuntu 재빌드·런타임 검증은 아직 수행하지 않았다.
+
+## 기본 CMake ON 빌드 및 실제 재부팅 재검증 (2026-12-13)
+
+이 절이 현재 main의 기본 CMake 설정과 최신 Ubuntu 검증 결과다. 앞선 실험 기록 중 `DIAGD_ENABLE_REAL_REBOOT=OFF`라고 적힌 부분은 PR #2 이전의 과거 상태를 설명한다.
+
+### 기본 빌드 확인
+
+- main 커밋 `7b2bca0`에서 `DIAGD_ENABLE_REAL_REBOOT` 기본값이 `ON`인 것을 확인했다.
+- 별도 옵션 override 없이 `cmake -S diagd -B diagd/build-default` 및 `cmake --build diagd/build-default --parallel 2`를 수행했다.
+- CMakeCache의 `DIAGD_ENABLE_REAL_REBOOT:BOOL=ON`, 실행 파일 생성 및 `diagd --self-test` 통과를 확인했다.
+- 컴파일 시 reboot syscall 코드가 포함되는 것과 런타임에서 실제 재부팅이 허용되는 것은 별개다. `DIAGD_DRY_RUN` 미설정 또는 `1`이면 DRY-RUN이며, 실제 시험은 명시적으로 `DIAGD_DRY_RUN=0`과 OS 재부팅 권한을 함께 사용했다.
+
+### 격리된 실제 재부팅 검증
+
+- 기존 실험 clone에서 삭제할 실행 가능한 diagd 바이너리가 없음을 확인했다. 해당 clone의 파일과 빌드 디렉터리는 삭제하지 않고 보존했다.
+- 새 main clone에서 생성한 격리 바이너리를 전용 TCP 47002에서 실행했다. 기존 서비스 설정을 재사용하거나 수정하지 않았다.
+- SSH 클라이언트 주소 단일 allow-list, `DIAGD_DRY_RUN=0`, 시험 바이너리에만 임시 `CAP_SYS_BOOT` file capability를 적용했다. daemon은 일반 사용자 권한으로 실행했다.
+- Windows PowerShell TCP 클라이언트가 ASCII `0`을 전송하고 송신 half-close를 수행했다. 서버 응답 `REBOOTING`을 확인했다.
+- SSH 재접속, 새 커널 boot ID, 부팅 시각 `2026-12-13 16:13:53 KST` 및 journal의 새 boot 항목으로 실제 전체 시스템 재부팅을 확인했다.
+- 재부팅 후 시험 바이너리의 임시 capability를 제거하고, 시험 daemon 프로세스와 TCP 47002 listener가 남아 있지 않음을 확인했다.
+
+### 현재 검증 상태와 한계
+
+| 항목 | 결과 |
+|---|---|
+| 기본 CMake 옵션 | `DIAGD_ENABLE_REAL_REBOOT=ON` 확인 |
+| 기본 옵션 그대로 빌드 | 성공 |
+| `diagd --self-test` | 통과 |
+| Windows TCP 요청 | ASCII `0` + 송신 half-close |
+| diagd 응답 | `REBOOTING` |
+| SSH 재접속 및 새 부팅 시각 | 확인 |
+| 시험 바이너리의 임시 capability | 제거 확인 |
+| 기존 실험 clone 바이너리 삭제 | 실행 파일이 없어 삭제하지 않음 |
+| Windows BAT 대화형 실행 | 미검증 |
+| 부팅 후 launchd/diagd 자동 기동 | 미구현/미검증 |
+| HMAC 인증 및 전송 암호화 | 미구현 |
+
+기본 빌드에서 실제 reboot 코드가 컴파일되더라도 런타임 기본값은 fail-closed DRY-RUN을 유지한다. 현재 ASCII 단일 바이트 프로토콜과 IP allow-list는 강한 인증이 아니므로 운영망 노출 전에 암호학적 인증, 전송 보호 및 권한 helper 설계를 완료해야 한다. 이번 시험은 격리된 개발용 바이너리의 기능 검증이며 운영 배포나 부팅 자동 시작 검증이 아니다.
