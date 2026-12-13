@@ -28,6 +28,7 @@ setter="$root/dcu-diagd-set-secret"
 
 install -d -o root -g root -m 0755 /usr/libexec /usr/local/sbin /etc/dcu
 install -d -o root -g root -m 0700 /var/lib/dcu-diagd
+install -d -o root -g root -m 0755 /var/lib/dcu-resetreason
 install -o root -g root -m 0755 "$helper" /usr/libexec/dcu-diagd-reboot-helper
 install -o root -g root -m 0750 "$setter" /usr/local/sbin/dcu-diagd-set-secret
 
