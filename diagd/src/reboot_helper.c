@@ -341,6 +341,7 @@ cleanup:
     return result;
 }
 
+#ifdef DCU_ENABLE_REAL_REBOOT
 static int write_reset_reason(void)
 {
     int dirfd = open("/var/lib/dcu-resetreason",
@@ -406,6 +407,8 @@ static int write_reset_reason(void)
     errno = saved;
     return rc;
 }
+
+#endif
 
 int main(void)
 {
