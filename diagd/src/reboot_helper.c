@@ -341,6 +341,72 @@ cleanup:
     return result;
 }
 
+static int write_reset_reason(void)
+{
+    int dirfd = open("/var/lib/dcu-resetreason",
+                     O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dirfd < 0) return -1;
+
+    struct stat dir_st;
+    if (fstat(dirfd, &dir_st) < 0 || !S_ISDIR(dir_st.st_mode) ||
+        dir_st.st_uid != 0 || (dir_st.st_mode & 022) != 0) {
+        close(dirfd);
+        errno = EPERM;
+        return -1;
+    }
+
+    char temp_name[64] = {0};
+    int fd = -1;
+    for (unsigned int attempt = 0; attempt < 8; ++attempt) {
+        unsigned char random[8];
+        size_t used = 0;
+        while (used < sizeof(random)) {
+            ssize_t n = getrandom(random + used, sizeof(random) - used, 0);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                close(dirfd);
+                return -1;
+            }
+            if (n == 0) { close(dirfd); errno = EIO; return -1; }
+            used += (size_t)n;
+        }
+        unsigned long long suffix = 0;
+        memcpy(&suffix, random, sizeof(suffix));
+        OPENSSL_cleanse(random, sizeof(random));
+        int n = snprintf(temp_name, sizeof(temp_name),
+                         ".resetreason.%ld.%016llx.tmp",
+                         (long)getpid(), suffix);
+        if (n < 0 || (size_t)n >= sizeof(temp_name)) {
+            close(dirfd); errno = EOVERFLOW; return -1;
+        }
+        fd = openat(dirfd, temp_name,
+                    O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+                    0644);
+        if (fd >= 0) break;
+        if (errno != EEXIST) { close(dirfd); return -1; }
+    }
+    if (fd < 0) { close(dirfd); errno = EEXIST; return -1; }
+
+    static const char value[] = "1\n";
+    int rc = -1;
+    if (fchown(fd, 0, 0) == 0 && fchmod(fd, 0644) == 0 &&
+        write_all(fd, value, sizeof(value) - 1) == 0 && fsync(fd) == 0 &&
+        close(fd) == 0) {
+        fd = -1;
+        if (renameat(dirfd, temp_name, dirfd, "resetreason") == 0 &&
+            fsync(dirfd) == 0) {
+            temp_name[0] = '\0';
+            rc = 0;
+        }
+    }
+    int saved = errno;
+    if (fd >= 0) close(fd);
+    if (temp_name[0]) unlinkat(dirfd, temp_name, 0);
+    close(dirfd);
+    errno = saved;
+    return rc;
+}
+
 int main(void)
 {
     unsigned char secret[32] = {0};
@@ -433,6 +499,11 @@ int main(void)
     fflush(stdout);
     return 0;
 #else
+    if (write_reset_reason() < 0) {
+        perror("resetreason write failed; reboot cancelled");
+        puts("REBOOT-FAILED");
+        return 3;
+    }
     puts("REBOOTING");
     fflush(stdout);
     sync();
