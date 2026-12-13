@@ -173,3 +173,19 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - diagd의 helper pipe 응답 대기와 클라이언트 프레임 읽기에 monotonic deadline 기반 제한 시간을 적용했다. helper 종료도 bounded wait 후 필요하면 해당 child만 종료·회수한다. 결과 문자열만으로 성공을 응답하지 않고 helper의 정상 종료 코드까지 확인한다.
 - 이 변경은 기능 브랜치의 소스에 반영되었지만, 현재 Windows Local Commander 연결이 다시 offline으로 전환되어 Ubuntu pull/build 및 runtime 검증은 아직 수행하지 못했다. 기존 운영 서비스, helper 설치, sudoers, secret 및 DRY-RUN 설정은 변경하지 않았다.
 - 다음 검증은 별도 worktree/build 디렉터리에서 diagd/helper/launchd 빌드, protocol self-test, secret 미설치 fail-closed, 기본 helper에 reboot 심볼이 없는지 확인하는 것이다. 이후 replay DB malformed/duplicate/atomic recovery 및 helper timeout 경로를 별도 검증한다.
+
+
+## 2026-12-13 helper child timeout cleanup 보강
+
+- helper 응답/종료 timeout 후 기존 blocking `waitpid(..., 0)` cleanup은 SIGKILL 이후에도 무기한 대기할 수 있어 bounded cleanup으로 변경했다.
+- cleanup은 해당 helper PID에만 SIGKILL을 보내고 `waitpid(WNOHANG)`을 monotonic deadline 동안 polling한다.
+- 기한 내 회수되지 않은 단일 child PID는 pending 상태로 보관한다. pending child가 살아 있는 동안 새 helper 실행 요청은 `UNAVAILABLE`로 거부해 child가 중첩되지 않도록 한다.
+- listener loop에서 pending child를 주기적으로 회수한다. ECHILD는 이미 child가 회수되었거나 더 이상 wait 대상이 아님을 의미하므로 해당 PID에 추가 kill을 보내지 않는다.
+- 이 코드는 기능 브랜치에 반영되었으나 Ubuntu build/runtime 검증 전이다.
+
+## 2026-12-13 Ubuntu SSH 재접속 상태
+
+- Windows Local Commander는 online이며 실행 세션을 열 수 있었다.
+- 기존에 확인된 LAN 및 overlay SSH endpoint로 접속을 재시도했으나 각각 TCP connect timeout과 SSH banner exchange timeout으로 실패했다.
+- Windows 측 LAN subnet route와 로컬 neighbor cache는 확인했지만 원격 SSH 접속 성공으로 간주하지 않는다.
+- 접속 대상 주소를 추측하거나 네트워크 scan을 하지 않는다. Ubuntu SSH 접근이 복구된 뒤 별도 worktree/build 디렉터리에서 최신 소스 검증을 이어간다.
