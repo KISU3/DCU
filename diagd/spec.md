@@ -315,3 +315,11 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 ### main 반영
 
 이 구현과 검증 결과는 PR #1을 통해 main에 병합됐다. 병합 커밋은 `10d146fea86b3eaac7895a442721e2aaaf272f3a`이다. 기본 CMake 설정의 실제 재부팅 비활성화는 유지한다.
+
+
+## 기본 CMake 구성의 실제 재부팅 코드 경로 활성화
+
+- `DIAGD_ENABLE_REAL_REBOOT` CMake 옵션의 기본값을 `OFF`에서 `ON`으로 변경한다. 따라서 별도 `-DDIAGD_ENABLE_REAL_REBOOT=ON` 인수를 주지 않은 일반 CMake 구성에서도 Linux reboot syscall 코드 경로가 컴파일된다.
+- 이 변경은 컴파일 경로 활성화이며, 실행 시 실제 재부팅을 자동 허용한다는 뜻은 아니다. `diagd/src/main.c`의 fail-closed 런타임 기본값은 계속 `DIAGD_DRY_RUN=1`과 동일하게 DRY-RUN이다.
+- 실제 syscall 실행은 실행 환경에서 명시적으로 `DIAGD_DRY_RUN=0`을 설정해야 하며, 프로세스에는 OS가 요구하는 재부팅 권한이 별도로 있어야 한다. 권한이 없으면 syscall은 실패한다.
+- 현재 프로토콜은 단일 IP allow-list만 사용하고 암호학적 인증·전송 암호화가 없다. 기본 빌드에 syscall 코드가 포함되는 만큼, daemon을 LAN에 노출하거나 DRY-RUN을 해제하기 전에 인증 및 최소 권한 경계를 별도로 검토해야 한다.
