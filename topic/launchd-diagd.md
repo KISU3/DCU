@@ -263,3 +263,18 @@ Windows에서 BAT 한 번으로 요청하고 Ubuntu 측은 launchd가 diagd를 �
 - 이번 실행은 `DIAGD_DRY_RUN=1`, 허용 클라이언트 미설정(loopback-only)으로 유지한다. 실제 재부팅 syscall은 실행하지 않는다.
 - /proc 접근이 제한된 프로세스는 건너뛰므로 중복 감지 범위가 현재 실행 사용자에게 보이는 프로세스로 한정된다는 기존 제약이 유지된다.
 - 실행 검증은 신규 clone에 한정하며 systemd 유닛 설치나 부팅 자동 시작 설정은 변경하지 않았다.
+
+
+## 14. 단순 LAN 단일 클라이언트 실험 구성
+
+별도 브랜치 `feat/simple-lan-ip-reboot`에서 복잡한 HMAC 흐름과 분리된 단순 LAN 구성을 검토한다. 기존 HMAC 브랜치와 main은 보존한다.
+
+- Windows는 단일 BAT에서 Ubuntu IPv4 및 TCP 포트를 입력하고 ASCII `0` 1바이트를 전송한 뒤 송신 방향을 half-close한다.
+- 기본 포트는 47000이며 Ubuntu의 `DIAGD_ALLOWED_CLIENT`에는 DHCP 예약된 Windows 관리 PC의 IPv4를 로컬 설정으로 넣는다. 공개 문서·스크립트에는 실제 IP를 포함하지 않는다.
+- Ubuntu는 `DIAGD_BIND_ADDRESS=0.0.0.0` 및 `DIAGD_ALLOWED_CLIENT=<WINDOWS_CLIENT_IPV4>` 설정으로 LAN 요청을 받되 지정한 단일 IPv4만 처리한다.
+- IP allow-list는 강한 인증이 아니다. 신뢰할 수 있는 사설 LAN에서만 사용하고, 공유기 격리·방화벽으로 다른 클라이언트 접근을 제한한다.
+- CMake 옵션 `DIAGD_ENABLE_REAL_REBOOT`은 기본 OFF다. 일반 빌드는 DRY-RUN/fail-closed 상태를 유지한다. 실제 syscall 경로는 옵션 ON으로 빌드하고 실행 시 `DIAGD_DRY_RUN=0`을 지정해야 한다.
+- 실제 syscall 권한은 `CAP_SYS_BOOT`으로 제한하는 방식을 목표로 한다. daemon을 root로 실행하지 않는다. capability 설치와 운영 launchd 환경 변경은 별도 승인 및 검증 전에는 수행하지 않는다.
+- 실제 재부팅 전 dry-run, parser, allow-list, 비허용 클라이언트 및 권한 없는 실행 거부를 검증한다.
+
+현재 실험 브랜치에서 변경한 BAT는 실행 시 Ubuntu 주소를 입력받으며, 실제 주소나 계정명 등 환경 식별 정보는 공개 저장소에 포함하지 않는다.
