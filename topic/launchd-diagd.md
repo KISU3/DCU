@@ -299,3 +299,20 @@ Windows에서 BAT 한 번으로 요청하고 Ubuntu 측은 launchd가 diagd를 �
 - root helper는 nonce replay 기록을 파일 잠금으로 직렬화하고 만료 항목을 정리한다. replay 파일 크기 초과·권한 오류는 fail-closed다.
 - 설치 스크립트는 전용 diagd 사용자에게 helper 단일 실행만 허용하며 secret setter는 관리자 전용으로 둔다.
 - rate limiting, 다중 client ID/키 관리, 인증서 기반 서버 인증·전송 보호, 키 교체/폐기 자동화는 아직 구현하지 않았다. 운영 적용 전 추가해야 한다.
+
+
+## 2026-12-13 HMAC 인증 기능 브랜치 구현·빌드 확인
+
+- 기능 브랜치 `feat/diagd-hmac-auth-reboot-helper`에 challenge-response helper, TCP relay, Windows 등록/요청 BAT 및 설치 스크립트가 반영되었다.
+- Ubuntu 별도 clone에서 CMake 출력 경로 오류를 수정한 뒤 diagd, helper, launchd 빌드를 성공적으로 수행했다.
+- diagd self-test에서 HELLO 프레임 및 포트 경계 검사를 통과했다.
+- secret 파일이 없는 상태에서 helper가 `AUTH-FAILED`로 종료하는 fail-closed 동작을 확인했다.
+- 기본 helper 바이너리에 실제 reboot 심볼이 포함되지 않은 것을 확인했다.
+- 아직 secret provisioning, helper/sudoers 설치, Windows BAT 실행, end-to-end HMAC, nonce replay/expiry, LAN 통합 및 실제 reboot 검증은 수행하지 않았다.
+- 운영 데몬과 부팅 설정은 변경하지 않았다. 기능 브랜치는 아직 운영 배포 또는 merge 승인 상태가 아니다.
+
+### 남은 보안 검토
+- TLS 또는 서버 인증, rate limiting, 여러 client credential과 키 교체/폐기 자동화가 필요하다.
+- 설치 스크립트의 sudoers 변경을 임시 파일 검증 후 원자적으로 적용하고, 기존 규칙 보존/복구 절차를 추가 검토한다.
+- secret setter가 정확히 32-byte 입력 후 EOF인지 확인해 추가 입력을 거부하도록 보완한다.
+- diagd를 실행하는 실제 계정과 sudoers에 지정할 전용 서비스 계정이 일치하는지 확인해야 한다.
