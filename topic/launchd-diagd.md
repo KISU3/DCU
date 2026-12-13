@@ -708,3 +708,15 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - DRY-RUN helper는 reboot syscall 경로에 진입하지 않으므로 resetreason 파일도 쓰지 않는다. 이는 실제 reboot가 수행되지 않는 시험에서 영속 상태를 오염시키지 않기 위함이다.
 - installer가 root 전용 resetreason 디렉터리를 준비한다. 이 작업은 파일 자체를 미리 생성하거나 초기화하지 않는다.
 - 검증 범위는 빌드, diagd self-test, helper의 인증 실패 fail-closed 및 소스의 resetreason 저장 순서 점검이다. 실제 reboot 및 파일 생성 경로는 실행하지 않는다.
+
+
+### resetreason 구현·운영 배포 확인 (2026-12-13)
+
+- 실제 코드 경로: diagd main은 시작 시 resetreason 파일을 한 번 읽는다. 파일 부재 시 메모리 값 0으로 두고, 파일을 생성·삭제·덮어쓰기하지 않는다. 읽기 시 root 소유 regular file, 비쓰기 가능 권한, 정확히 2바이트인 0/LF 또는 1/LF 형식을 확인한다.
+- helper는 real-reboot compile branch에서만 resetreason writer를 포함한다. DRY-RUN helper에는 writer와 reboot 심볼이 포함되지 않는다.
+- resetreason 디렉터리는 root:root mode 0755로 설치한다. resetreason 파일은 실제 reboot branch가 실행될 때 root 소유 mode 0644로 원자 생성한다. 디렉터리 생성은 파일 생성/초기화를 의미하지 않는다.
+- 운영 설치는 helper binary, launchd, diagd를 수행했다. 기존 launchd/diagd 바이너리는 별도 root-only backup 디렉터리에 보존했다. helper는 기존 설치본이 없어 backup 대상이 아니었다.
+- 운영 서비스 재시작 후 active 상태, launchd 및 diagd 프로세스 실행, diagd self-test 통과를 확인했다. journal에서 시작 시 resetreason 파일 부재 및 메모리 기본값 0 사용을 확인했다.
+- 설치된 launchd SHA-256: 67b2a9f7876e249a72d155959cdbf2bf1221b8dcfab322fa0058d1088d013559. diagd: 043c65bc72aa5153935020043202e1f23416df9f7a0dd63c8a8a8705fe528298. helper: 1772f159d02465fa1174e6ff76095604f87be9c3eee953995a000cc177031a93.
+- systemd의 DIAGD_DRY_RUN=1을 유지했다. helper의 실제 reboot compile-time gate는 꺼져 있으며 reboot 심볼이 없는 것을 확인했다. secret provisioning, sudoers/systemd 보안 설정 변경, 인증 end-to-end, 실제 resetreason 파일 기록 및 실제 reboot는 수행하지 않았다.
+- launchd 빌드에는 기존 read() 반환값 무시 경고 2건이 남아 있으나 빌드는 성공했다. diagd/helper 빌드는 경고 없이 성공했다.
