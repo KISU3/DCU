@@ -115,3 +115,16 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - `diagd/tools/dcu-diagd-set-secret`: 관리자 전용 secret setter
 - `diagd/spec.md`: diagd 프로토콜 및 요구사항
 - `logs/YYYY-MM-DD.md`: 날짜별 구현·테스트 이력
+
+
+## 10. Windows BAT 실행 점검 결과 (2026-12-13)
+
+- 현재 기능 브랜치의 최신 `diagd/tools/diagd-reboot.bat`를 임시 위치에서 Windows CMD로 실행했다. SHA-256: `0c071e2defbadeb412c0dd1fef6e8bf7265f4728cdab9072ef668da967890824`.
+- 기존 Windows 폴더에 있던 BAT 사본은 현재 HMAC 기능 브랜치보다 오래된 프로토콜이므로 실행하지 않았다.
+- credential 파일이 없는 조건에서 최신 BAT는 안내 메시지를 출력하고 exit code 2로 fail-closed 종료했다. 이 경로는 네트워크 요청을 보내지 않았다.
+- 임시 credential 존재 조건에서 사용자 확인에 `NO`를 입력했을 때 `Cancelled.` 및 exit code 0을 확인했다. 네트워크 요청은 보내지 않았다.
+- 임시 테스트 credential과 폴더는 정리했고, 사후 확인에서 테스트 디렉터리 잔여물이 없었다.
+- Windows PowerShell inline HMAC network 경로와 DPAPI unprotect는 Local Commander supervisor가 `WIN32_5`로 PowerShell 테스트 실행을 거부해 검증되지 않았다. unknown 작업은 재전송하지 않았다.
+- 최초 등록 BAT는 Ubuntu secret provisioning을 수행할 수 있으므로 실행하지 않았다.
+
+**현재 판정:** Windows BAT의 CMD 진입, credential 누락 보호, 사용자 취소 흐름만 검증됨. PowerShell 5.1/DPAPI/HMAC handshake, Ubuntu 통합 및 실제 reboot는 미검증.
