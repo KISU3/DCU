@@ -1,326 +1,117 @@
-# launchd와 diagd 구조 및 현재 구현 기준
+# launchd / diagd 아키텍처 및 현재 운영 기준
 
-## 1. 목적과 역할
+## 1. 역할과 실행 구조
 
-- `launchd`: 등록된 애플리케이션의 실행 상태를 감시하고, 중복 실행을 정리한 뒤 단일 인스턴스를 복구하는 Linux 데몬이다.
-- `diagd`: Ubuntu 시스템의 진단 및 원격 관리 기능을 담당할 별도 데몬이다.
-- 두 프로그램은 독립된 소스 모듈로 유지하고, 현재 단계에서는 launchd가 diagd를 기본 관리 대상으로 실행·감시한다.
+- `launchd`: Linux 포그라운드 감독 프로세스. 등록된 애플리케이션의 중복을 감지하고 단일 인스턴스 복구를 수행한다.
+- `diagd`: 진단 및 제한된 원격 관리 요청을 처리하는 별도 Linux 데몬.
+- 두 실행 파일은 같은 디렉터리에 배치한다. launchd는 `/proc/self/exe`에서 자신의 경로를 구해 sibling `diagd`를 실행한다.
+- 두 프로그램 모두 자체 daemonize 하지 않고 launchd가 감독한다.
 
-## 2. 디렉터리 및 실행 파일 배치
+빌드 산출물 배치:
 
-소스 트리는 다음과 같이 분리한다.
+```
+launchd/build/launchd
+launchd/build/diagd
+diagd/build/dcu-diagd-reboot-helper
+```
 
-    DCU/
-    ├── launchd/
-    │   ├── src/main.c
-    │   └── build/launchd
-    └── diagd/
-        ├── src/main.c
-        ├── CMakeLists.txt
-        └── spec.md
+## 2. 빌드 방법
 
-실행 파일은 같은 디렉터리에 둔다.
+저장소 루트에서 Linux Ubuntu 개발 환경에 실행한다.
 
-    launchd/build/launchd
-    launchd/build/diagd
+```sh
+cmake -S diagd -B diagd/build
+cmake --build diagd/build --parallel 2
+cmake -S launchd -B launchd/build
+cmake --build launchd/build --parallel 2
+```
 
-diagd의 CMake 출력 디렉터리는 `launchd/build`로 지정한다. launchd는 고정된 절대 경로를 사용하지 않고 `/proc/self/exe`로 자신의 실제 실행 파일 경로를 구한 다음, 같은 디렉터리의 `diagd` 경로를 구성한다. 따라서 두 실행 파일은 함께 배포되어야 한다.
+기능 브랜치의 별도 검증 clone에서는 `diagd/build-auth`, `launchd/build-auth`를 사용해 운영 및 기존 작업 산출물과 분리했다.
 
-## 3. launchd의 diagd 관리
+## 3. diagd 현재 인증 프로토콜
 
-- diagd를 정적 애플리케이션 레지스트리의 기본 항목으로 등록한다.
-- launchd 시작 시 등록된 diagd가 실행되지 않았다면 실행한다.
-- 기존 100ms 감시 사이클을 유지한다.
-- 동일 실행 파일의 중복 인스턴스가 감지되면 해당 인스턴스를 정리하고 복구 절차에서 단일 인스턴스를 다시 시작한다.
-- 실행 파일 경로는 launchd 자신의 위치를 기준으로 계산하므로 실행 위치가 바뀌어도 같은 디렉터리 배치 규칙을 유지하면 된다.
+기존 ASCII `0` 단일 바이트 방식은 이전 프로토타입이다. 현재 기능 브랜치의 Windows 클라이언트와 diagd 구현 기준은 HMAC-SHA-256 challenge-response다.
 
-## 4. 현재 diagd 구현 범위
+1. 클라이언트가 `DCU1 HELLO\n`을 보낸다.
+2. 서버 helper가 CSPRNG 기반 256-bit nonce 및 timestamp를 포함한 `DCU1 CHALLENGE <issued_at> <nonce_hex>\n`을 반환한다.
+3. Windows 클라이언트는 DPAPI CurrentUser로 보호한 32-byte secret을 복호화한다.
+4. canonical payload `DCU1\n<client_id>\n<issued_at>\n<nonce_hex>\nreboot\n`의 HMAC-SHA-256을 계산해 `DCU1 AUTH <client_id> <mac_hex>\n`을 보낸다.
+5. helper는 30초 challenge 유효기간, MAC 형식, constant-time MAC 비교 및 root 소유 replay 상태를 검사한다.
+6. 기본 helper는 인증 성공 후에도 `DRY-RUN`만 반환한다. 실제 reboot 활성화 define은 기본 CMake 구성에 없다.
 
-diagd는 DCU 임베디드 Linux의 원격 리셋 동작을 Ubuntu에서 모사하기 위한 TCP 명령 데몬이다.
+IP allow-list는 보조 네트워크 필터일 뿐 인증 수단이 아니다. TLS/서버 인증, rate limiting, 다중 credential 관리 및 키 교체 자동화는 아직 별도 과제다.
 
-- Linux C11 실행 파일, GUI 없이 포그라운드 실행
-- SIGTERM 및 SIGINT 수신 시 정상 종료
-- IPv4 TCP 서버로 ASCII `0` 명령 수신
-- 허용된 단일 클라이언트 IPv4 주소와 정확히 1바이트 명령을 검증
-- 유효한 `0` 명령에 Linux `reboot(RB_AUTOBOOT)`를 호출해 Ubuntu 시스템 전체 재부팅 요청
-- `DIAGD_DRY_RUN=1`에서 실제 재부팅 없이 네트워크 요청·파싱·응답 검증 가능
-- `--self-test`로 명령 파서 단위 자체 검사
-- 자체 daemonize 하지 않으며 launchd가 감독
+## 4. 최소 권한 경계
 
-## 5. 빌드
+- diagd는 일반 전용 서비스 계정으로 실행한다.
+- diagd는 HMAC secret 파일을 직접 읽지 않는다.
+- helper는 고정 경로에서 인수 없이 호출한다. diagd의 sudo 권한은 이 helper 단일 명령으로 제한한다.
+- secret은 Ubuntu root 소유 mode 0600 파일에 둔다.
+- replay 상태는 root 소유 제한 디렉터리에서 관리한다.
+- secret setter는 관리자 전용이며 diagd 계정에 권한을 주지 않는다.
+- 기본값은 DRY-RUN/fail-closed다. 인증 및 권한 경계 검증 전 실제 reboot를 활성화하지 않는다.
 
-Ubuntu에서 저장소 루트 기준으로 실행한다.
+설치 스크립트는 서비스 계정명과 root 계정 여부를 확인하고, sudoers 임시 파일을 `visudo -cf`로 검사한 뒤 설치한다. 기존 sudoers 파일이 다르면 자동 덮어쓰지 않는다. secret setter는 정확히 32-byte 입력 뒤 EOF를 요구한다.
 
-    cmake -S diagd -B diagd/build
-    cmake --build diagd/build --parallel 2
-    cmake -S launchd -B launchd/build
-    cmake --build launchd/build --parallel 2
+## 5. Windows 단일 BAT 기준
 
-빌드 후 `launchd/build/launchd`와 `launchd/build/diagd`가 모두 생성되는지 확인한다.
+정식 실행 파일은 `diagd/tools/diagd-reboot.bat`다.
 
-## 6. 검증 결과 및 한계
+- 별도 PS1 파일 없이 Windows PowerShell 5.1 인라인 코드를 사용한다.
+- Ubuntu 호스트와 TCP 포트를 입력받는다.
+- `%LOCALAPPDATA%\DCU\diagd.key.dpapi`의 DPAPI CurrentUser 자격 증명을 읽는다.
+- challenge-response를 수행하고 서버 응답 `DRY-RUN` / `REBOOTING` / 거부·오류를 구분한다.
+- 전송 전에 `REBOOT` 명시 확인을 요구한다.
+- 확인 문구는 오발송 방지용이며 인증을 대체하지 않는다.
 
-2026-12-13 Ubuntu 환경에서 다음을 확인했다.
+최초 등록은 `diagd/tools/diagd-register.bat`를 사용하도록 작성되어 있다. 등록 BAT는 CSPRNG secret 생성, SSH/SCP 전송, Ubuntu 관리자 setter 호출 및 DPAPI 저장을 시도한다. 이 최초 등록 흐름은 실제 Windows PowerShell 5.1 환경에서 아직 실행 검증되지 않았으므로 운영 credential 등록에 사용하기 전에 별도 테스트가 필요하다.
 
-- diagd CMake 구성 및 빌드 성공
-- launchd CMake 구성 및 빌드 성공
-- 두 실행 파일이 동일한 디렉터리에 생성됨
-- launchd가 diagd를 시작함
-- diagd 프로세스 3개가 존재하는 조건에서 중복 감지 및 전체 정리 로그 확인
-- 정리 후 diagd 단일 인스턴스 재시작 로그 확인
-- SIGTERM으로 launchd 종료 시 diagd도 정상 종료
-- 종료 후 diagd 및 launchd 잔여 프로세스 0개 확인
+## 6. 현재 검증 결과 (2026-12-13)
 
-중복 감지는 현재 실행 사용자 권한으로 접근 가능한 프로세스 범위에 한정된다. 검증 과정에서 접근 불가 프로세스가 발견되어 건너뛰었다는 경고가 출력됐다. 따라서 모든 UID의 프로세스를 대상으로 한 시스템 전체 중복 감지를 보장하는 것은 아니다.
+Ubuntu 별도 작업 clone에서 다음을 확인했다.
 
-검증은 별도 작업 clone의 빌드 산출물을 대상으로 했으며, 운영 서비스 등록이나 시스템 부팅 설정은 변경하지 않았다.
+- diagd 및 HMAC helper CMake 빌드 성공
+- launchd CMake 빌드 성공
+- diagd protocol self-test 통과
+- secret 파일이 없는 조건에서 helper가 `AUTH-FAILED`, 종료 코드 2로 fail-closed 종료
+- 기본 helper 바이너리에 실제 `reboot` 심볼이 없음
+- installer 및 secret setter의 `bash -n` 통과
+- `git diff --check` 통과
+- 설치 스크립트 서비스 계정 검사, sudoers 임시 파일 검증, secret setter trailing-input 거부 로직 반영
 
-## 7. diagd TCP reboot 프로토콜 및 보안 한계
+검증은 `feat/diagd-hmac-auth-reboot-helper`의 별도 clone에서 수행했다. 기존 `~/DCU`와 운영 서비스는 변경하지 않았다.
 
-현재 구현은 Ethernet LAN 위 일반 TCP/IP 통신이며 raw Ethernet 프레임은 사용하지 않는다.
+## 7. 아직 미완료인 검증 및 운영 작업
 
-- 기본 bind 주소: `0.0.0.0` (`DIAGD_BIND_ADDRESS`로 변경)
-- 기본 TCP 포트: `47000` (`DIAGD_PORT`로 변경)
-- `DIAGD_ALLOWED_CLIENT`에 허용할 관리 클라이언트 IPv4 주소를 지정하며, 미설정 시 loopback(`127.0.0.1`)만 허용
-- 클라이언트는 ASCII `0` 한 바이트 전송 후 `shutdown(SHUT_WR)`로 송신 방향을 닫아야 함
-- diagd는 EOF까지 읽은 데이터가 정확히 1바이트 `0`인지 검사하고 3초 수신 타임아웃 적용
-- 응답은 `REBOOTING`, `DRY-RUN`, `INVALID`, `REJECTED` 중 하나
-- `DIAGD_DRY_RUN=1`은 reboot syscall을 비활성화
-- 실제 재부팅은 Linux `reboot(RB_AUTOBOOT)` syscall로 Ubuntu 시스템 전체에 요청
+- Windows PowerShell 5.1에서 최신 등록 BAT 및 요청 BAT 실행
+- Windows DPAPI 자격 증명 등록·복구 및 실패 시 정리 확인
+- Windows BAT와 Ubuntu helper 간 실제 challenge-response end-to-end
+- 만료, nonce 재사용, 잘못된 MAC, 잘못된 client ID, 동시 요청 및 IP 거부 테스트
+- Ubuntu helper 설치, 실제 전용 서비스 계정과 sudoers 권한 확인, secret provisioning
+- TLS/서버 인증, rate limiting, 다중 credential 및 키 교체/폐기 절차
+- 실제 reboot 활성화 및 실제 재부팅 시험
 
-현재 IP allow-list는 단일 IPv4 주소 비교에 불과하며 암호학적 인증·암호화가 아니다. 운영 환경에 적용하기 전에 상호 인증/메시지 인증과 전송 보호를 추가 검토해야 한다. 실제 reboot syscall에는 `CAP_SYS_BOOT` 등 권한이 필요하고 별도 최소 권한 helper 및 launchd 실행 권한 구성은 아직 미정이다.
+위 항목이 끝나기 전에는 운영 설치 또는 실제 reboot 준비 완료로 간주하지 않는다. 운영 launchd/diagd, sudoers, secret 파일, 부팅 설정은 별도 승인 없이 변경하지 않는다.
 
-## 8. 관련 파일
+## 8. 검증·배포 원칙
 
-- `launchd/src/main.c`: 기본 관리 대상 및 sibling 실행 파일 경로 계산
-- `launchd/SPEC.md`: launchd 설계 명세
-- `diagd/src/main.c`: TCP 명령 수신, 접근 제어, 명령 검증 및 전체 시스템 재부팅 요청
-- `diagd/CMakeLists.txt`: diagd 빌드 및 출력 위치
-- `diagd/spec.md`: diagd 기능 범위와 후속 설계 항목
-- `logs/YYYY-MM-DD.md`: 날짜별 작업·빌드·검증 이력
-
-
-## 9. diagd TCP reboot 구현 및 검증 (2026-12-13)
-
-- `diagd/src/main.c`에 IPv4 TCP 서버와 단일 명령 처리기를 구현했다.
-- 기본 포트는 47000, 기본 bind 주소는 `0.0.0.0`이며 환경변수로 변경할 수 있다.
-- `DIAGD_ALLOWED_CLIENT`에 등록된 단일 IPv4 클라이언트만 요청을 처리한다. 값이 없으면 loopback만 허용하는 안전 기본값으로 실행하고, 명시된 값이 잘못된 IPv4 형식이면 서버 시작을 거부한다.
-- 클라이언트는 ASCII `0` 1바이트를 보낸 뒤 TCP 송신 방향을 half-close해야 한다. 서버는 EOF까지 읽고 정확히 1바이트인지 검증하며 3초 수신 타임아웃을 둔다.
-- 유효한 `0` 명령은 `reboot(RB_AUTOBOOT)` syscall로 Ubuntu 시스템 전체 재부팅을 요청한다. 셸 명령 문자열을 실행하지 않는다.
-- `DIAGD_DRY_RUN=1`은 재부팅 syscall을 생략하고 DRY-RUN 응답을 돌려준다. `--self-test`는 유효한 1바이트와 빈 입력·추가 바이트·개행 입력을 구분한다.
-- Windows Local Commander → OpenSSH → Ubuntu 작업 clone 경로에서 Git fast-forward pull 및 CMake 빌드에 성공했다. `[100%] Built target diagd`와 parser self-test 통과를 확인했다.
-- Ubuntu loopback에서 dry-run TCP 통합 검증을 수행했다. `0` 요청은 `DRY-RUN`, `01` 요청은 `INVALID` 응답을 받았고 로그에서 재부팅 syscall이 생략된 것을 확인했다.
-- 테스트 데몬은 SIGTERM으로 정상 종료했다. 실제 Ubuntu 재부팅 syscall은 호출하지 않았고 운영 launchd/systemd 서비스도 변경하지 않았다.
-- 실제 재부팅 동작은 프로세스에 `CAP_SYS_BOOT` 등 권한이 있어야 한다. 현재 권한 helper/서비스 권한 설정은 미구현이며 IP allow-list는 암호학적 인증이 아니므로 운영 보안 설계가 남아 있다.
-
-
-## 10. 현재 구현 기준 및 미완료 항목
-
-현재 diagd는 TCP 명령 수신부터 Ubuntu 전체 재부팅 syscall 요청까지 구현된 상태다. 다만 실제 재부팅은 권한 및 시스템 영향 때문에 dry-run 검증까지만 수행했다.
-
-- **구현 완료:** IPv4 TCP listener, 단일 클라이언트 IP allow-list, ASCII `0` 단일 바이트 파싱, 잘못된 입력 거부, 3초 수신 타임아웃, `reboot(RB_AUTOBOOT)` 호출 경로, 종료 signal 처리, parser self-test, dry-run 모드.
-- **안전 기본값:** `DIAGD_ALLOWED_CLIENT`가 없으면 loopback만 허용한다. LAN 관리 클라이언트는 환경변수로 명시해야 한다.
-- **검증 완료:** Ubuntu CMake 빌드, parser self-test, loopback TCP dry-run 테스트. 유효한 `0` 요청은 `DRY-RUN`, 잘못된 `01` 요청은 `INVALID` 응답을 반환하는 것을 확인했다. 미설정 allow-list에서 loopback 요청이 성공하는 것도 확인했다.
-- **검증하지 않은 항목:** 실제 시스템 재부팅 실행, 재부팅 권한이 부여된 launchd 운영 환경에서의 end-to-end 동작, Windows 관리 클라이언트에서의 LAN 연결.
-- **권한 과제:** 실제 syscall에는 `CAP_SYS_BOOT` 등 권한이 필요하다. diagd에 과도한 권한을 부여하지 않도록 최소 권한 helper 또는 명시적인 서비스 권한 구성이 필요하다.
-- **보안 과제:** IP allow-list는 네트워크 주소 기반의 기본 필터일 뿐 클라이언트 인증이나 암호화가 아니다. 운영 환경에서는 상호 인증/메시지 인증 및 전송 보호를 추가해야 한다.
-- **운영 범위:** 현재 검증은 별도 작업 clone에서 수행했다. 운영 서비스, systemd 등록 및 부팅 설정은 변경하지 않았다.
-
-실제 재부팅 syscall이 성공했다고 표현하지 않는다. 현재 확인된 것은 해당 syscall을 호출하도록 구현한 코드의 빌드와 dry-run 경로의 통신·검증 결과다.
-
-
-## 11. Windows 명령 전송 도구
-
-Windows에서 diagd의 TCP 명령을 전송하기 위해 다음 클라이언트 파일을 저장소의 `tools/`에 둔다.
-
-- `tools/diagd-reboot.bat`: 사용자가 직접 실행하는 BAT 진입점. Ubuntu 호스트 주소와 포트를 입력받고, 명령 전송 전 `REBOOT` 확인을 요구한다.
-- `tools/diagd-reboot.ps1`: .NET `TcpClient`로 diagd에 연결해 ASCII `0` 한 바이트를 전송하고 송신 방향을 half-close한다. diagd 응답을 읽어 dry-run 승인과 실제 재부팅 승인, 잘못된 명령 및 거부 응답을 구분한다.
-
-실행 조건 및 주의사항:
-
-- 두 파일을 같은 `tools/` 디렉터리에 함께 보관해야 한다. BAT는 같은 디렉터리의 PS1을 호출한다.
-- 기본 포트는 47000이며 BAT 실행 중 변경할 수 있다.
-- diagd 측 `DIAGD_ALLOWED_CLIENT`에는 Windows PC가 서버에 접속할 때 사용하는 클라이언트 IPv4 주소가 허용되어야 한다. 서버의 미설정 기본값은 loopback-only이므로 외부 Windows PC 연결은 허용되지 않는다.
-- Windows와 Ubuntu 사이에 TCP 포트 연결이 가능해야 하며, 네트워크 방화벽도 해당 연결을 허용해야 한다.
-- 실제 모드에서 서버가 재부팅 권한을 갖고 있으면 이 명령은 Ubuntu 전체 재부팅을 요청한다. BAT의 `REBOOT` 확인은 오발송 방지용 사용자 확인이며 네트워크 인증 수단은 아니다.
-- Windows에서 실제 실행·LAN 통합 검증은 아직 완료되지 않았다.
-
-
-## 12. Windows 클라이언트 테스트용 실행 구성
-
-2026-12-13 Windows 클라이언트 테스트 준비 과정에서 Ubuntu 작업 clone에서 launchd를 실행하고 diagd 기동을 확인했다.
-
-- launchd가 diagd를 시작했고, 두 프로세스가 실행 중임을 확인했다.
-- diagd는 TCP `0.0.0.0:47000`에서 LISTEN한다.
-- Windows 관리 PC의 접속 주소를 `DIAGD_ALLOWED_CLIENT`로 지정해 해당 클라이언트만 허용하도록 실행 환경을 구성했다. 실제 주소는 공개 문서에 기록하지 않는다.
-- 테스트 중 실제 시스템 재부팅을 방지하기 위해 launchd 시작 환경에 `DIAGD_DRY_RUN=1`을 지정했다. 따라서 유효한 ASCII `0` 요청은 reboot syscall 대신 `DRY-RUN` 응답을 반환한다.
-- launchd 로그에서 diagd 시작, listener 활성화 및 dry-run 활성화를 확인했다.
-- 이 상태는 Windows BAT/PowerShell 클라이언트의 TCP 통신 검증용이다. 실제 재부팅 경로 검증은 별도 승인과 안전한 테스트 계획이 필요하다.
-
-
-### Windows 도구의 저장 위치
-
-Windows 실행 도구의 정식 위치는 `diagd/tools/`이다.
-
-- `diagd/tools/diagd-reboot.bat`
-- `diagd/tools/diagd-reboot.ps1`
-
-두 파일을 같은 폴더에 다운로드한 뒤 BAT를 실행한다. BAT는 동봉된 PowerShell 스크립트를 호출한다. 저장소 루트 `tools/`에도 이전 위치의 사본이 남아 있을 수 있다.
-
-
-## Windows 단일 BAT 클라이언트
-
-Windows 사용 환경에서 별도 PowerShell 파일 경로를 찾지 못하는 실행 오류를 없애기 위해 정식 클라이언트를 단일 BAT 파일로 변경했다.
-
-- 정식 실행 파일은 diagd/tools/diagd-reboot.bat 하나다. 별도 PowerShell 스크립트 파일은 필요하지 않다.
-- BAT가 Windows PowerShell 5.1의 -Command 인라인 코드로 .NET TcpClient를 직접 호출한다. PowerShell 코드는 BAT 내부에 포함되며 파일 경로로 실행하지 않는다.
-- 호스트와 포트 입력은 환경변수로 전달해 명령행 인수의 따옴표 및 한글 사용자 프로필 경로 의존성을 줄였다.
-- 프로토콜은 기존과 동일하게 ASCII 0 1바이트 전송 후 송신 방향 half-close, 서버 응답 수신 순서다.
-- DRY-RUN, REBOOTING, INVALID, REJECTED 응답을 구분한다. 포트 범위와 응답 크기도 검사한다.
-- diagd/tools/diagd-reboot.ps1는 더 이상 필요하지 않아 제거했다.
-- BAT 자체는 실행 시 서버에 실제 재부팅 요청을 보낼 수 있다. 현재 준비된 Ubuntu 테스트 인스턴스는 DIAGD_DRY_RUN=1로 실행 중이므로 정상 요청은 DRY-RUN이어야 한다.
-- GitHub 반영은 완료했으나, Windows PowerShell 5.1에서 새 BAT의 실행 및 LAN 통합 검증은 사용자 테스트가 필요하다.
-
-
-## Windows 단일 BAT 클라이언트의 현재 기준
-
-정식 Windows 실행 파일은 `diagd/tools/diagd-reboot.bat` 하나다. 별도 `.ps1` 보조 파일을 배포하거나 같은 폴더에 둘 필요가 없다.
-
-- BAT는 Windows PowerShell 5.1의 인라인 `-Command` 코드에서 .NET `TcpClient`를 사용한다.
-- 호스트 주소와 포트는 실행 중 입력받고 환경변수로 PowerShell에 전달한다.
-- TCP 연결 후 ASCII `0` 한 바이트를 전송하고 `Shutdown(Send)`로 송신 방향을 half-close한 뒤 서버 응답을 읽는다.
-- 포트는 1–65535 범위인지 확인하며 응답 크기는 1024바이트로 제한한다.
-- `DRY-RUN`, `REBOOTING`, `INVALID`, `REJECTED`를 구분해 표시한다.
-- 실행 전 사용자에게 재부팅 위험을 알리고 `REBOOT` 확인을 요구한다. 이 확인 절차는 네트워크 인증 수단이 아니다.
-- 과거 실행 오류는 BAT가 별도 PS1 경로를 `-File`로 호출하는 구조에서 발생했다. 이를 인라인 코드로 바꾸고 `diagd/tools/diagd-reboot.ps1`를 삭제했다.
-- 현재 GitHub 반영은 완료됐지만 새 BAT의 Windows PowerShell 5.1 실제 실행 및 Windows→Ubuntu LAN 통합 테스트는 사용자 재시험이 남아 있다. 이를 완료된 검증으로 간주하지 않는다.
-- Ubuntu 테스트 daemon이 `DIAGD_DRY_RUN=1`인 동안 정상 요청의 기대 응답은 `DRY-RUN`이며 실제 reboot syscall은 실행되지 않는다. 실제 재부팅 모드 전환이나 권한 부여는 별도 명시적 승인 없이는 수행하지 않는다.
-
-
-## 13. 원격 재부팅 운영 구조 정리 및 보안 강화 계획 (2026-12-13)
-
-### 목표와 현재 상태
-
-Windows에서 BAT 한 번으로 요청하고 Ubuntu 측은 launchd가 diagd를 감독하는 기존 흐름을 유지한다. 다만 현재 구현은 IP allow-list만 사용하고 인증이 없으므로 실제 재부팅 운영 모드로 전환하지 않는다.
-
-현재 확인된 구현·운영 사실:
-- Windows 클라이언트는 단일 BAT이며 TCP 포트 기본값은 47000이다.
-- 기존 프로토콜은 ASCII '0' 1바이트와 TCP 송신 half-close다.
-- launchd가 diagd를 시작·감시한다.
-- 이전에 확인된 실행 환경은 DIAGD_DRY_RUN=1이었다. 이번 정리 과정에서는 운영 프로세스의 설정을 변경하지 않았다.
-- 실제 재부팅 syscall과 권한 부여는 검증하지 않았다.
-
-### 목표 아키텍처
-
-1. Windows BAT는 인증된 reboot 요청만 전송한다.
-2. diagd는 일반 사용자 권한으로 네트워크 연결, 인증, 입력 검증 및 감사 로그를 처리한다.
-3. 인증은 HMAC-SHA-256 기반 challenge-response로 설계한다. 서버 nonce는 OS CSPRNG로 생성하고 짧은 만료시간을 두며, 클라이언트 식별자·nonce·명령·프로토콜 버전을 MAC에 결합한다.
-4. nonce는 일회성으로 처리하고 재사용·만료 요청을 거부한다. MAC 비교는 constant-time으로 수행하며 인증 실패 횟수와 연결 수를 제한한다.
-5. 공유 비밀은 저장소나 BAT에 넣지 않는다. Ubuntu의 root 소유 전용 파일과 Windows의 보호된 사용자 자격 증명 저장소를 사용하고, 교체·폐기 절차를 둔다. 로그에는 비밀, MAC 원문 및 재사용 가능한 인증 자료를 기록하지 않는다.
-6. IP allow-list는 보조 방어층으로만 유지한다. 폐쇄망 여부나 IP 일치만으로 인증 성공을 판단하지 않는다.
-7. 재부팅 권한은 diagd 자체에 CAP_SYS_BOOT 또는 root 권한을 부여하지 않고 별도의 고정된 단일 목적 helper/service 경계로 분리한다. helper는 인수로 명령·경로·셸 코드를 받지 않고 reboot 한 가지 동작만 수행하도록 제한한다. 네트워크 처리 프로세스에는 해당 helper의 고정된 동작만 호출할 수 있는 최소 권한을 부여한다.
-8. 실제 운영 모드는 인증 검증과 권한 경계 검증이 완료된 뒤 명시적으로 활성화한다. 기본값은 fail-closed DRY-RUN이며, 설정 누락·인증 키 누락·helper 부재 시 실제 작업을 실행하지 않는다.
-
-### 단계별 구현 및 검증
-
-- 1단계: 현재 운영 상태를 읽기 전용으로 확인하고 별도 작업 clone에서 개발한다.
-- 2단계: 인증 프로토콜, 키 등록·교체, 재전송 방지, 오류 응답 및 감사 로그를 구현한다.
-- 3단계: Windows BAT를 새 challenge-response 프로토콜에 맞춰 변경한다. BAT 실행 시 대상과 재부팅 위험을 표시하고 명시적 사용자 확인을 유지한다.
-- 4단계: 제한된 helper/service와 권한 규칙을 구현하되 설치와 활성화는 분리한다. 설치 스크립트는 사전 점검, 백업, 설치, 소유권·모드 검증, 제거/복구 절차를 제공한다.
-- 5단계: 기본 DRY-RUN에서 CMake 빌드, parser/self-test, 인증 성공·실패, nonce 재사용·만료, 허용되지 않은 클라이언트, helper 부재·권한 거부를 검증한다.
-- 6단계: 개발용 Ubuntu에서 별도 승인된 실제 재부팅 시험을 수행한다. 시험 전 작업 저장, 접근 복구 수단 및 재접속 가능성을 확인한다.
-- 7단계: 결과를 확인한 뒤에만 운영 환경 적용 여부를 결정한다.
-
-### 자동화 원칙
-
-- 사용자는 Windows BAT 실행과 최초 자격 증명 등록 외에 반복적인 SSH 수작업을 하지 않도록 한다.
-- Ubuntu 설치·업데이트·상태 점검은 검증 가능한 스크립트로 자동화하되, 실제 재부팅 활성화는 설치와 별도 단계로 둔다.
-- 스크립트는 기본적으로 dry-run/검사 모드를 제공하고, 예상 변경 파일·서비스·권한을 출력한다.
-- 운영 launchd/diagd를 임의로 종료하거나 재시작하지 않는다. 변경 전 현재 상태와 대상 경로를 확인하고, 실행 결과를 별도로 검증한다.
-- 공개 문서와 로그에는 실제 주소, 계정명, 개인 경로, 키 또는 기타 인증 비밀을 기록하지 않는다.
-
-### 현재 진행 판정
-
-이 절은 보안 설계와 구현 계획이다. HMAC 프로토콜, helper, 설치 스크립트, BAT 변경은 아직 구현되지 않았으며 DRY-RUN 해제·CAP_SYS_BOOT 부여·실제 재부팅은 수행하지 않았다.
-
-
-## diagd fail-closed 기본 동작 보강 (2026-12-13)
-
-- 현재 TCP 단일 바이트 프로토콜은 강한 클라이언트 인증이 없으므로 실제 재부팅 모드가 기본값으로 열리지 않도록 `diagd/src/main.c`를 변경했다.
-- `DIAGD_DRY_RUN` 미설정 시 DRY-RUN으로 동작한다. `DIAGD_DRY_RUN=0`은 빌드 시 `DIAGD_ENABLE_REAL_REBOOT`가 정의되지 않았다면 서버 시작 단계에서 거부한다.
-- 기본 CMake 빌드는 해당 매크로를 정의하지 않는다. 따라서 현재 저장소의 기본 빌드에서 네트워크 요청으로 실제 reboot syscall이 호출되는 경로는 비활성화된다.
-- 변경 커밋: `d37f343e24e7ace15e4c124da9fdc59ac8050be0`.
-- 별도 Ubuntu clone에서 CMake 빌드 성공, `diagd --self-test` 통과, `DIAGD_DRY_RUN=0` 시작 거부를 확인했다.
-- HMAC 인증, nonce 만료·재사용 방지, 제한된 권한 helper 및 Windows BAT 프로토콜 교체는 아직 미구현이다. 운영 데몬은 재시작하지 않았고 실제 재부팅도 실행하지 않았다.
-
-
-## 신규 Ubuntu clone 재빌드 및 실행 확인 (2026-12-13)
-
-- 기존 실행 파일을 종료·삭제한 뒤 기존 작업 디렉터리는 보존하고 신규 별도 clone에서 재구성했다.
-- diagd와 launchd를 각각 CMake 구성·빌드했으며 두 실행 파일이 `launchd/build/`에 생성되는 것을 확인했다.
-- diagd parser self-test가 통과했고 기본 빌드에서 `DIAGD_DRY_RUN=0` 시작이 거부되는 fail-closed 동작을 확인했다.
-- launchd 실행 후 로그의 `started diagd`와 프로세스 부모·자식 관계를 확인했다. diagd는 TCP `0.0.0.0:47000`에서 LISTEN한다.
-- 이번 실행은 `DIAGD_DRY_RUN=1`, 허용 클라이언트 미설정(loopback-only)으로 유지한다. 실제 재부팅 syscall은 실행하지 않는다.
-- /proc 접근이 제한된 프로세스는 건너뛰므로 중복 감지 범위가 현재 실행 사용자에게 보이는 프로세스로 한정된다는 기존 제약이 유지된다.
-- 실행 검증은 신규 clone에 한정하며 systemd 유닛 설치나 부팅 자동 시작 설정은 변경하지 않았다.
-
-
-## 14. 인증·권한 분리 구현 기준 확정 (2026-12-13)
-
-사용자는 최초 설치 때 Ubuntu 관리자 인증을 한 번 수행해 키를 등록하고, 이후 Windows BAT만으로 요청하는 흐름을 승인했다.
-
-- Windows는 CSPRNG로 256-bit 공유 비밀을 만들고 DPAPI CurrentUser로 보호한다.
-- Ubuntu 공유 비밀은 root 소유 mode 0600으로 저장한다. 네트워크 데몬은 비밀 파일을 직접 읽지 않는다.
-- TCP 프로토콜은 `DCU1 HELLO` → 서버의 256-bit nonce/timestamp challenge → client ID와 HMAC-SHA-256 응답 순서다. MAC 입력은 프로토콜 버전, client ID, 발급 timestamp, nonce, 고정 명령 `reboot`를 canonical 형식으로 결합한다.
-- 서버 challenge 유효시간은 30초이며, 연결별 AUTH 1회만 허용한다. helper는 constant-time MAC 비교 및 root 소유 replay 상태를 통해 nonce 재사용을 거부한다.
-- diagd는 일반 전용 계정으로 실행하고 고정 경로 helper를 인수 없이 호출한다. helper가 root 전용 secret으로 인증을 검증하고 유일하게 reboot 동작을 수행한다.
-- sudoers 권한은 전용 diagd 계정에 해당 helper 실행만 허용한다. diagd/launchd 자체에는 root 또는 CAP_SYS_BOOT를 부여하지 않는다.
-- 기본 DRY-RUN 및 fail-closed 유지. 인증·권한·통합 검증 전에는 실제 재부팅 경로를 활성화하지 않는다.
-- 최초 등록 BAT는 DPAPI 보호 및 SSH/SCP 전송을 사용하고, 임시 평문 비밀 파일은 제한된 ACL과 정리 절차를 갖춘다. 반복 실행 BAT는 단일 파일로 유지한다.
-- 공개 저장소에는 키·실제 접속 주소·계정·개인 경로를 기록하지 않는다.
-
-이 절은 구현 기준을 확정한 기록이다. HMAC, helper, 등록 BAT 및 설치 스크립트의 구현·Ubuntu 검증은 아직 완료되지 않았다.
-
-## 15. HMAC 인증 helper 구현 파일 추가 (2026-12-13)
-
-기능 브랜치에 인증 구현 초안을 반영했다.
-- diagd는 네트워크 수신과 helper 프로세스 사이의 bounded line relay만 수행하며 공유 비밀을 직접 읽지 않는다.
-- root helper가 256-bit CSPRNG challenge nonce와 timestamp를 발급하고, HMAC-SHA-256 canonical payload `DCU1\nwindows-admin\n<issued_at>\n<nonce_hex>\nreboot\n`을 검증한다.
-- challenge 유효기간 30초, constant-time MAC 비교, root 소유 replay 파일, replay 파일 1 MiB 상한을 적용했다.
-- helper 기본 동작은 DRY-RUN이며 CMake는 실제 재부팅 활성화 define을 제공하지 않는다.
-- Windows 등록 BAT는 32-byte CSPRNG 키를 SSH/SCP로 Ubuntu에 전달하고 Windows에서는 DPAPI CurrentUser로 보호한다. 요청 BAT는 DPAPI 키로 HMAC challenge-response를 수행한다.
-- 설치 스크립트는 root helper, root replay directory 및 diagd 전용 helper-only sudoers rule을 설치한다. secret setter는 관리자 실행 전용이며 diagd 계정에는 setter 권한을 부여하지 않는다.
-- 구현 파일: `diagd/src/reboot_helper.c`, `diagd/tools/install-diagd-security.sh`, `diagd/tools/dcu-diagd-set-secret`, `diagd/tools/diagd-register.bat`, `diagd/tools/diagd-reboot.bat`.
-
-현재 상태: 소스 반영만 완료. Ubuntu CMake 빌드, helper/diagd 통합, Windows BAT 실행 및 최초 설치·키 등록 검증은 미수행이다. 운영 프로세스, sudoers, 비밀 파일, DRY-RUN 설정은 변경하지 않았으며 실제 재부팅도 수행하지 않았다.
-
-
-### 구현 경계 및 남은 검증
-- root helper는 nonce replay 기록을 파일 잠금으로 직렬화하고 만료 항목을 정리한다. replay 파일 크기 초과·권한 오류는 fail-closed다.
-- 설치 스크립트는 전용 diagd 사용자에게 helper 단일 실행만 허용하며 secret setter는 관리자 전용으로 둔다.
-- rate limiting, 다중 client ID/키 관리, 인증서 기반 서버 인증·전송 보호, 키 교체/폐기 자동화는 아직 구현하지 않았다. 운영 적용 전 추가해야 한다.
-
-
-## 2026-12-13 HMAC 인증 기능 브랜치 구현·빌드 확인
-
-- 기능 브랜치 `feat/diagd-hmac-auth-reboot-helper`에 challenge-response helper, TCP relay, Windows 등록/요청 BAT 및 설치 스크립트가 반영되었다.
-- Ubuntu 별도 clone에서 CMake 출력 경로 오류를 수정한 뒤 diagd, helper, launchd 빌드를 성공적으로 수행했다.
-- diagd self-test에서 HELLO 프레임 및 포트 경계 검사를 통과했다.
-- secret 파일이 없는 상태에서 helper가 `AUTH-FAILED`로 종료하는 fail-closed 동작을 확인했다.
-- 기본 helper 바이너리에 실제 reboot 심볼이 포함되지 않은 것을 확인했다.
-- 아직 secret provisioning, helper/sudoers 설치, Windows BAT 실행, end-to-end HMAC, nonce replay/expiry, LAN 통합 및 실제 reboot 검증은 수행하지 않았다.
-- 운영 데몬과 부팅 설정은 변경하지 않았다. 기능 브랜치는 아직 운영 배포 또는 merge 승인 상태가 아니다.
-
-### 남은 보안 검토
-- TLS 또는 서버 인증, rate limiting, 여러 client credential과 키 교체/폐기 자동화가 필요하다.
-- 설치 스크립트의 sudoers 변경을 임시 파일 검증 후 원자적으로 적용하고, 기존 규칙 보존/복구 절차를 추가 검토한다.
-- secret setter가 정확히 32-byte 입력 후 EOF인지 확인해 추가 입력을 거부하도록 보완한다.
-- diagd를 실행하는 실제 계정과 sudoers에 지정할 전용 서비스 계정이 일치하는지 확인해야 한다.
-
-
-### 설치 및 secret 입력 경계 보완
-
-- sudoers 파일은 임시 파일에서 `visudo` 검증 후 적용하고, 기존 규칙이 다르면 덮어쓰지 않는다.
-- 설치 대상 서비스 계정은 제한된 이름 형식이며 root 계정은 거부한다.
-- secret setter는 32-byte 입력 뒤 추가 데이터가 없는지 확인한다.
-- 셸 문법 검사 및 빌드 재검증은 통과했으나 root 설치·자격 증명 등록은 미실행 상태다.
+- Windows BAT 실행과 Ubuntu helper 설치를 분리한다.
+- BAT의 취소/입력 검증, 로컬 PowerShell 구문, 안전한 loopback 오류 경로, 실제 Ubuntu DRY-RUN 통합을 각각 구분해 기록한다.
+- 실제 Ubuntu 대상에 요청을 보내기 전 서버의 DRY-RUN 상태와 대상 identity를 확인한다.
+- 인증 성공 및 `DRY-RUN` 응답만으로 실제 재부팅 기능이 검증되었다고 표현하지 않는다.
+- 실제 reboot는 별도 승인 및 개발 장비의 안전 조건 확인 후에만 수행한다.
+- 날짜별 진행 과정은 `logs/YYYY-MM-DD.md`, 누적 설계·운영 기준은 이 문서에 반영한다.
+
+## 9. 관련 파일
+
+- `launchd/src/main.c`: diagd 감독 및 중복 복구
+- `launchd/SPEC.md`: launchd 상세 명세
+- `diagd/src/main.c`: TCP listener 및 helper relay
+- `diagd/src/reboot_helper.c`: HMAC challenge 검증, nonce replay 방지 및 기본 DRY-RUN
+- `diagd/CMakeLists.txt`: diagd/helper 빌드
+- `diagd/tools/diagd-register.bat`: 최초 credential 등록 초안
+- `diagd/tools/diagd-reboot.bat`: Windows 단일 BAT 클라이언트
+- `diagd/tools/install-diagd-security.sh`: helper 및 제한 sudoers 설치
+- `diagd/tools/dcu-diagd-set-secret`: 관리자 전용 secret setter
+- `diagd/spec.md`: diagd 프로토콜 및 요구사항
+- `logs/YYYY-MM-DD.md`: 날짜별 구현·테스트 이력
