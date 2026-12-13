@@ -771,3 +771,13 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - 등록 BAT 성공 메시지는 setter의 credential 교체 완료를 보여주지만, helper가 해당 secret을 읽을 수 있는지 또는 diagd에서 helper 실행이 가능한지까지 보장하지 않는다.
 - 후속 점검은 Ubuntu journal에서 sudo/helper 실행 오류를 확인하고, `/etc/dcu/diagd.key`의 root 소유·0600·32-byte 조건, helper의 root 소유·실행 권한, sudoers의 helper-only 규칙, systemd `NoNewPrivileges` 및 서비스 계정의 실제 권한을 읽기 전용으로 대조한다.
 - 비대화형 SSH 점검은 공개키/비밀번호 인증 거부로 실패했다. Ubuntu 관리자 비밀번호를 채팅으로 요청하거나 기록하지 않는다. 사용자가 로컬 SSH 터미널에서 직접 인증할 수 있는 절차가 필요하면 읽기 전용 진단 명령을 제공한다.
+
+## 재부팅 가능 여부 판정 — 2026-12-14
+
+- Windows 등록 BAT 결과와 Windows DPAPI 보호 파일 존재를 확인했으나, 이는 Ubuntu helper가 secret을 정상 로드하는지 보장하지 않는다.
+- TCP DCU1 HELLO 점검에서 기대한 challenge 대신 AUTH-FAILED를 수신했다. diagd의 코드상 helper가 challenge를 내기 전 secret open/metadata 검사에 실패하거나, sudo -n 실행 또는 helper stdout 대기 단계가 실패해도 같은 클라이언트 응답이 나올 수 있다. 현재는 원인을 확정할 수 없다.
+- helper는 /etc/dcu/diagd.key가 root 소유, 일반 파일, 정확히 32바이트, group/other 접근권한 없음이어야 한다. 등록 성공 출력은 setter가 파일을 교체했다는 증거이나 실제 파일 metadata를 독립 확인한 것은 아니다.
+- GitHub main의 기본 systemd unit은 loopback-only, NoNewPrivileges=true, DIAGD_DRY_RUN=1, capability 제한을 포함한다. 배포 로그에는 별도 systemd drop-in으로 운영값을 변경했다고 기록되어 있으므로 실제 적용값은 Ubuntu의 systemctl show와 systemctl cat으로 확인해야 한다. 저장소 기본 unit과 실제 effective unit을 혼동하지 않는다.
+- 현재 재부팅 준비 상태: 미검증 / 실제 BAT 실행 보류. 유효 HMAC 인증은 실제 reboot syscall까지 이어질 수 있으므로 안전 확인 전 테스트하지 않는다.
+- 다음 점검은 읽기 전용이다: secret/helper/sudoers의 소유권·mode·크기, service active 상태 및 effective unit의 NoNewPrivileges, 환경변수, capability, drop-in, 그리고 journal의 sudo/helper 오류를 확인한다. 이 확인 중 서비스 재시작, 설정 변경, secret 읽기, HMAC 요청 또는 재부팅을 하지 않는다.
+- helper challenge가 정상 발급되고 운영 권한 경계가 확인된 뒤, 사용자가 실제 재부팅을 명시적으로 승인한 경우에만 reboot BAT를 실행한다.
