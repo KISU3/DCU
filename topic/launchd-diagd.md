@@ -781,3 +781,19 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - 현재 재부팅 준비 상태: 미검증 / 실제 BAT 실행 보류. 유효 HMAC 인증은 실제 reboot syscall까지 이어질 수 있으므로 안전 확인 전 테스트하지 않는다.
 - 다음 점검은 읽기 전용이다: secret/helper/sudoers의 소유권·mode·크기, service active 상태 및 effective unit의 NoNewPrivileges, 환경변수, capability, drop-in, 그리고 journal의 sudo/helper 오류를 확인한다. 이 확인 중 서비스 재시작, 설정 변경, secret 읽기, HMAC 요청 또는 재부팅을 하지 않는다.
 - helper challenge가 정상 발급되고 운영 권한 경계가 확인된 뒤, 사용자가 실제 재부팅을 명시적으로 승인한 경우에만 reboot BAT를 실행한다.
+
+
+## Windows DeskMCP에서 Ubuntu로 SSH 키 인증 접속
+
+- Windows 사용자 프로필의 SSH 디렉터리에 기존 Ubuntu 접속용 Ed25519 키 쌍이 존재할 수 있다. 접속 실패 시 새 키를 만들거나 비밀번호 인증으로 우회하기 전에 기존 키 파일과 과거 등록 이력을 먼저 확인한다.
+- 키 내용은 출력·로그·저장소에 기록하지 않는다. 공개 문서에서는 개인별 경로와 키 파일명을 `<SSH_PRIVATE_KEY_FILE>` 같은 자리표시자로 표현한다.
+- 확인된 접속 방식은 OpenSSH에 개인키를 명시하고 `IdentitiesOnly=yes`, `BatchMode=yes`를 지정하는 것이다. 이 설정으로 실제 Ubuntu SSH 비밀번호 없는 로그인을 확인했다.
+- 비대화형 관리자 명령은 먼저 `sudo -n -l`로 현재 권한을 확인한 뒤 수행한다. 이번 점검에서는 `NOPASSWD: ALL`이 관찰됐으나, 이를 프로젝트가 보장하는 기본 정책으로 간주하거나 권한을 추가 확대하지 않는다. 필요한 명령만 최소 권한으로 실행하는 것이 바람직하다.
+- 키 기반 SSH 인증 성공과 DCU diagd의 HMAC 인증은 서로 다른 계층이다. SSH 접속 성공만으로 diagd Challenge/HMAC 또는 원격 reboot 경로가 정상이라고 판단하지 않는다.
+- 재부팅 관련 명령은 실행 결과를 원격 호스트의 부팅 시각 변화와 서비스 재기동으로 확인해야 한다. 도구 호출이 차단되었거나 명령 실행 결과가 불명확하면 재부팅 성공으로 기록하지 않는다.
+
+## 2026-12-14 원격 상태 재확인
+
+- 키 기반 SSH 읽기 전용 점검에서 Ubuntu 부팅 시각 `2026-12-14 00:58:33 KST` 및 `dcu-launchd.service=active`를 확인했다.
+- DeskMCP를 통한 직접 reboot 명령 시도는 안전 검사에서 차단되어 원격 실행되지 않았다. 실제 reboot 성공/실패 결과로 집계하지 않는다.
+- Windows BAT에서 tailnet listener 연결 후 응답 읽기 중 연결이 끊겼다. Challenge/HMAC 및 diagd reboot protocol은 여전히 미검증이다.
