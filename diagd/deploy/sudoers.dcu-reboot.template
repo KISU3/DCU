@@ -1,3 +1,4 @@
+# LEGACY DCU-REBOOT-V1 alternative. Do not install; current helper permissions are managed by install-diagd-security.sh.
 # Replace DIAGD_USER with the dedicated account running diagd.
 # Keep this rule limited to this one fixed systemd unit.
 DIAGD_USER ALL=(root) NOPASSWD: /usr/bin/systemctl start dcu-reboot.service

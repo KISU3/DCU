@@ -1,3 +1,4 @@
+# LEGACY DCU-REBOOT-V1 test unit. Not part of the current DCU1 helper deployment.
 [Unit]
 Description=DCU authenticated reboot test daemon
 After=network-online.target

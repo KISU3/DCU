@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Loopback integration test for diagd's HMAC challenge-response protocol."""
+"""LEGACY DCU-REBOOT-V1 integration probe; not compatible with current DCU1."""
 
 import hashlib
 import hmac
