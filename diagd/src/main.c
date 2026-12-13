@@ -23,6 +23,53 @@
 #define CHILD_EXIT_TIMEOUT_MS 1000
 
 static volatile sig_atomic_t stopping;
+static int reset_reason;
+
+#define RESET_REASON_FILE "/var/lib/dcu-resetreason/resetreason"
+
+static int load_reset_reason(void)
+{
+    struct stat st;
+    int fd = open(RESET_REASON_FILE, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        if (errno == ENOENT) {
+            reset_reason = 0;
+            fputs("diagd: resetreason file absent; using 0\n", stderr);
+            return 0;
+        }
+        perror("diagd: cannot open resetreason; using 0");
+        reset_reason = 0;
+        return -1;
+    }
+
+    if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_uid != 0 ||
+        (st.st_mode & 022) != 0 || st.st_size != 2) {
+        close(fd);
+        fputs("diagd: invalid resetreason file metadata; using 0\n", stderr);
+        reset_reason = 0;
+        return -1;
+    }
+
+    char value[3] = {0};
+    ssize_t n;
+    do { n = read(fd, value, sizeof(value)); } while (n < 0 && errno == EINTR);
+    int saved = errno;
+    close(fd);
+    errno = saved;
+    if (n == 2 && value[0] == '1' && value[1] == '\n') {
+        reset_reason = 1;
+        fputs("diagd: resetreason loaded: 1\n", stderr);
+        return 0;
+    }
+    if (n == 2 && value[0] == '0' && value[1] == '\n') {
+        reset_reason = 0;
+        fputs("diagd: resetreason loaded: 0\n", stderr);
+        return 0;
+    }
+    fputs("diagd: malformed resetreason content; using 0\n", stderr);
+    reset_reason = 0;
+    return -1;
+}
 
 static void on_signal(int sig)
 {
@@ -411,6 +458,8 @@ int main(int argc, char **argv)
         return ok ? 0 : 1;
     }
     if (argc != 1) return 1;
+
+    (void)load_reset_reason();
 
     if (!bind_address || !*bind_address) bind_address = "0.0.0.0";
     if (!allowed_client || !*allowed_client) {
