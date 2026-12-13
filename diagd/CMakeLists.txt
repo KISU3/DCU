@@ -23,4 +23,8 @@ set_target_properties(diagd PROPERTIES
 
 add_executable(dcu-diagd-reboot-helper src/reboot_helper.c)
 target_link_libraries(dcu-diagd-reboot-helper PRIVATE OpenSSL::Crypto)
+option(DIAGD_HELPER_ENABLE_REAL_REBOOT "Compile the helper's explicit reboot syscall path" OFF)
+if(DIAGD_HELPER_ENABLE_REAL_REBOOT)
+    target_compile_definitions(dcu-diagd-reboot-helper PRIVATE DCU_ENABLE_REAL_REBOOT=1)
+endif()
 target_compile_options(dcu-diagd-reboot-helper PRIVATE -Wall -Wextra -Wpedantic)
