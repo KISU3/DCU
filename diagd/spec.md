@@ -272,3 +272,18 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - 정확한 ASCII `0` 요청은 `DRY-RUN` 응답을 반환했고 로그에서 reboot syscall을 생략했음을 확인했다.
 - 추가 바이트가 포함된 `01` 요청은 `INVALID` 응답을 반환했다.
 - 테스트용 임시 프로세스는 정상 종료했다. 실제 재부팅, 운영 서비스 변경, capability 부여는 수행하지 않았다.
+
+
+## 실제 시스템 재부팅 시험 결과 (2026-12-13)
+
+별도 실험 브랜치 `feat/simple-lan-ip-reboot`의 격리 clone에서 실제 Ubuntu 전체 재부팅을 수행했다.
+
+- CMake `DIAGD_ENABLE_REAL_REBOOT=ON` 구성 빌드 및 `--self-test` 통과를 확인했다.
+- 기존 47000 listener는 시험 준비 중 유지하고, 별도 포트 47002에서 시험 daemon을 실행했다. 단일 Windows 관리 클라이언트 IPv4 allow-list를 적용했다.
+- 시험용 실행 파일에만 `CAP_SYS_BOOT` file capability를 임시 적용하고, 일반 사용자 권한으로 실행되는 프로세스의 effective capability를 확인했다.
+- Windows에서 ASCII `0` 1바이트 전송 및 TCP 송신 half-close 후 `REBOOTING` 응답을 수신했다.
+- 이후 SSH 재접속과 갱신된 Ubuntu 부팅 시각을 확인해 실제 전체 시스템 재부팅을 검증했다.
+- 시험 후 시험용 실행 파일의 `CAP_SYS_BOOT` file capability를 제거했다. sudoers, systemd, 방화벽 및 기존 운영 설정은 변경하지 않았다.
+- 재부팅 후 launchd와 diagd는 자동 실행되지 않았다. 부팅 자동 시작은 별도 systemd 연동/운영 구성 과제로 남아 있다.
+- Windows 전송은 BAT 자체가 아니라 동일한 TCP 1바이트 및 half-close 규약을 사용하는 PowerShell TCP 클라이언트로 수행했다. BAT 자체의 대화형 실행 검증은 별도다.
+- 이 시험은 실험 브랜치의 단순 IP allow-list 방식을 검증한 것이며 강한 클라이언트 인증이나 전송 암호화를 검증한 것은 아니다.
