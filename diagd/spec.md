@@ -284,3 +284,21 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 5. 실제 reboot 활성화와 실제 재부팅 시험은 위 검증 완료 후 별도 승인 없이는 수행하지 않는다.
 
 현재 시점의 구현 상태는 기존 ASCII `0` 프로토콜이며, 위 challenge-response/helper 구조는 아직 구현 전이다.
+
+## 17. HMAC helper 구현 초안 반영 및 미검증 상태 (2026-12-13)
+
+기능 브랜치에 다음 구현 파일을 추가했다.
+- `diagd/src/main.c`: `DCU1 HELLO` 요청을 받고 helper를 sudo로 실행해 challenge/auth 프레임을 중계한다. diagd는 공유 비밀을 읽지 않는다.
+- `diagd/src/reboot_helper.c`: root 전용 32-byte secret을 읽고 OS CSPRNG nonce를 발급한다. HMAC-SHA-256, 30초 challenge 만료, constant-time 비교, nonce replay 기록을 수행한다.
+- `diagd/CMakeLists.txt`: OpenSSL Crypto 의존성과 helper 빌드 타깃을 추가했다.
+- `diagd/tools/install-diagd-security.sh`: helper 설치, root 전용 replay 디렉터리 생성, 지정된 diagd 계정에 고정 helper만 허용하는 sudoers 규칙을 설치한다.
+- `diagd/tools/dcu-diagd-set-secret`: 관리자 실행으로 SSH stdin을 통해 전달된 32-byte 키를 root 전용 파일에 설치한다.
+- `diagd/tools/diagd-register.bat`: Windows CSPRNG로 키를 생성하고 SSH/SCP로 전송한 뒤 DPAPI CurrentUser로 보호해 저장한다.
+- `diagd/tools/diagd-reboot.bat`: HMAC challenge-response 클라이언트로 교체했다.
+
+중요한 제한:
+- helper는 현재 기본 빌드에서 항상 DRY-RUN 응답을 반환한다. `DCU_ENABLE_REAL_REBOOT`는 CMake에서 정의하지 않는다.
+- 기존 운영 launchd/diagd 프로세스에 적용하거나 재시작하지 않았다.
+- 기능 브랜치의 Ubuntu 빌드, 정적 분석, Windows PowerShell 5.1 실행 및 end-to-end 인증 테스트는 아직 수행하지 않았다.
+- 최초 등록은 Ubuntu에 설치 스크립트/helper를 먼저 배치하고 관리자 권한으로 설치한 뒤 BAT를 실행해야 한다. 서비스 계정은 secret setter 권한을 받지 않는다.
+- 이 코드는 구현 초안이며 테스트 전 운영 설치 대상으로 간주하지 않는다.
