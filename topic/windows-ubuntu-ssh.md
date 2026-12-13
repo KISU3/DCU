@@ -226,3 +226,16 @@ DeskMCP는 기존 Local Commander 경로와 별개로 Windows에서 Ubuntu 개�
 - DeskMCP를 통해 Windows OpenSSH를 실행하고 기존 승인된 SSH 키로 Ubuntu에 접속했다. 호스트 키 검증을 유지한 상태에서 공개키 인증과 원격 명령 실행이 성공했다.
 - `ssh.service`가 `active` 및 `enabled`임을 확인하고, 이어 대화형 SSH 세션을 열어 DCU 작업 복제본의 `RULES.md`와 프로젝트 로그를 읽었다.
 - 후속 작업을 위해 대화형 세션을 열린 상태로 유지했다. 실제 접속 값과 개인 식별 정보는 기록하지 않았다.
+
+
+## 2026-12-14 일회성 diagd credential 등록 인증 흐름
+
+일반적인 원격 개발 접속은 기존 SSH 공개키 인증 절차를 유지한다. 다만 diagd 최초 secret 등록은 Ubuntu 관리자 전용 setter에 secret을 설치해야 하므로, 등록 BAT가 일회성 대화형 SSH/SCP 비밀번호 인증을 사용할 수 있다.
+
+- Windows 등록 BAT는 CSPRNG로 32바이트 secret을 생성하고 SCP로 임시 업로드 파일을 전송한다.
+- 이어 SSH 대화형 세션에서 업로드 파일을 Ubuntu 관리자 전용 setter의 표준 입력으로 전달한다. setter는 secret 설치 결과만 출력하고 secret 원문은 출력하지 않는다.
+- Windows는 동일 secret을 DPAPI `CurrentUser` 범위로 보호해 사용자 프로필의 DCU 자격 증명 파일에 저장한다. 이 파일은 해당 Windows 사용자 컨텍스트에서만 복호화할 수 있다.
+- 비밀번호는 Windows OpenSSH의 SCP/SSH 프롬프트에 직접 입력한다. 비밀번호, secret 원문, MAC 및 복호화 결과는 채팅·로그·저장소에 기록하지 않는다.
+- 등록 BAT가 Ubuntu setter의 `Credential updated.`와 Windows DPAPI 저장 완료 메시지를 모두 출력하면 최초 등록 절차가 성공한 것으로 판정할 수 있다. 다만 이는 Ubuntu secret 파일의 root 소유·0600 권한, daemon/helper 상태 또는 HMAC challenge-response 검증을 대신하지 않는다.
+- 비대화형 SSH의 `BatchMode=yes` 점검 실패는 공개키 인증 준비가 안 됐음을 뜻할 수 있으며, 대화형 비밀번호 인증을 사용한 최초 등록 성공과는 구분해 기록한다.
+- 등록 이후 실제 reboot helper가 활성화된 환경에서는 유효 HMAC 요청 자체가 시스템 재부팅을 유발할 수 있다. 안전한 비재부팅 검증 경로가 확인되지 않았다면 단순 인증 시험 목적으로 유효 요청을 보내지 않는다.
