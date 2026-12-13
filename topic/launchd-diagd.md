@@ -280,3 +280,16 @@ Windows에서 BAT 한 번으로 요청하고 Ubuntu 측은 launchd가 diagd를 �
 - 공개 저장소에는 키·실제 접속 주소·계정·개인 경로를 기록하지 않는다.
 
 이 절은 구현 기준을 확정한 기록이다. HMAC, helper, 등록 BAT 및 설치 스크립트의 구현·Ubuntu 검증은 아직 완료되지 않았다.
+
+## 15. HMAC 인증 helper 구현 파일 추가 (2026-12-13)
+
+기능 브랜치에 인증 구현 초안을 반영했다.
+- diagd는 네트워크 수신과 helper 프로세스 사이의 bounded line relay만 수행하며 공유 비밀을 직접 읽지 않는다.
+- root helper가 256-bit CSPRNG challenge nonce와 timestamp를 발급하고, HMAC-SHA-256 canonical payload `DCU1\nwindows-admin\n<issued_at>\n<nonce_hex>\nreboot\n`을 검증한다.
+- challenge 유효기간 30초, constant-time MAC 비교, root 소유 replay 파일, replay 파일 1 MiB 상한을 적용했다.
+- helper 기본 동작은 DRY-RUN이며 CMake는 실제 재부팅 활성화 define을 제공하지 않는다.
+- Windows 등록 BAT는 32-byte CSPRNG 키를 SSH/SCP로 Ubuntu에 전달하고 Windows에서는 DPAPI CurrentUser로 보호한다. 요청 BAT는 DPAPI 키로 HMAC challenge-response를 수행한다.
+- 설치 스크립트는 root helper, root replay directory 및 diagd 전용 helper-only sudoers rule을 설치한다. secret setter는 관리자 실행 전용이며 diagd 계정에는 setter 권한을 부여하지 않는다.
+- 구현 파일: `diagd/src/reboot_helper.c`, `diagd/tools/install-diagd-security.sh`, `diagd/tools/dcu-diagd-set-secret`, `diagd/tools/diagd-register.bat`, `diagd/tools/diagd-reboot.bat`.
+
+현재 상태: 소스 반영만 완료. Ubuntu CMake 빌드, helper/diagd 통합, Windows BAT 실행 및 최초 설치·키 등록 검증은 미수행이다. 운영 프로세스, sudoers, 비밀 파일, DRY-RUN 설정은 변경하지 않았으며 실제 재부팅도 수행하지 않았다.
