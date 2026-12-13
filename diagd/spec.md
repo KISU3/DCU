@@ -308,3 +308,38 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - replay 파일은 root 전용 잠금 하에 읽기·갱신하며 만료된 nonce 항목을 정리한다. replay 상태 파일은 1 MiB를 넘으면 fail-closed로 처리한다.
 - 설치 스크립트는 diagd 계정에 인수 없는 helper 실행만 허용한다. secret setter는 root 소유 관리자 실행 파일로 별도 설치하며 diagd 계정에는 setter 권한을 주지 않는다.
 - 구현에는 아직 인증 실패 rate limit, 다중 client credential 관리, 키 교체 자동화 및 서버 인증서 기반 전송 보호가 포함되지 않았다. 운영 투입 전 추가 검토가 필요하다.
+
+
+## 18. HMAC 구현 코드 및 Ubuntu 빌드 상태 (2026-12-13)
+
+이 절은 앞선 ASCII `0` 프로토콜 설명과 인증 설계 초안을 보완하는 현재 기능 브랜치의 구현 상태다.
+
+### 현재 코드 경로
+
+- TCP 클라이언트는 `DCU1 HELLO\n`을 보내고, 서버는 helper가 생성한 `DCU1 CHALLENGE <issued_at> <nonce_hex>\n`을 중계한다.
+- 클라이언트는 `DCU1 AUTH windows-admin <mac_hex>\n`을 반환한다.
+- helper는 root 전용 32-byte secret을 읽고 HMAC-SHA-256, 30초 challenge 유효기간, constant-time MAC 비교 및 root 소유 nonce replay 상태를 검증한다.
+- diagd는 secret 파일을 직접 읽지 않고 고정 경로 helper를 인수 없이 `sudo -n`으로 실행한다.
+- 기본 빌드에서는 `DCU_ENABLE_REAL_REBOOT`가 정의되지 않으며 helper의 인증 성공 결과는 `DRY-RUN`이다.
+- diagd self-test는 HELLO 프레임과 포트 경계값을 검사한다.
+
+### Ubuntu에서 확인된 결과
+
+- 기능 브랜치 `feat/diagd-hmac-auth-reboot-helper`를 별도 신규 clone에 체크아웃했다.
+- 첫 빌드에서 CMake runtime output 경로 변수 escaping 오류를 발견해 수정했다.
+- diagd, reboot helper 및 launchd의 CMake 빌드가 성공했다.
+- diagd protocol self-test 통과를 확인했다.
+- secret 파일이 없는 상태에서 helper가 `AUTH-FAILED`와 종료 코드 2로 fail-closed 종료하는 것을 확인했다.
+- 기본 helper 바이너리의 미해결 심볼 검사에서 실제 `reboot` 심볼이 없음을 확인했다.
+- 설치 스크립트와 secret setter의 `bash -n`, Git diff whitespace 검사를 통과했다.
+
+### 아직 완료되지 않은 항목
+
+- Ubuntu helper 설치, 전용 서비스 계정 및 sudoers 권한 구성, secret provisioning은 수행하지 않았다.
+- Windows PowerShell 5.1 등록 BAT 및 요청 BAT의 실제 실행은 검증하지 않았다.
+- secret이 설치된 환경에서 challenge-response end-to-end, nonce 재사용·만료, 잘못된 MAC, 동시 요청 및 IP 거부 통합 테스트는 미수행이다.
+- TLS/서버 인증, rate limiting, 다중 client credential, 키 교체·폐기 자동화는 구현되지 않았다.
+- 현재 설치 스크립트의 sudoers 원자적 설치/복구와 secret setter의 입력 길이 초과 거부를 추가 점검해야 한다.
+- 운영 launchd/diagd, systemd, sudoers, secret 파일 및 실제 재부팅 상태는 변경하지 않았다.
+
+이 구현은 빌드와 제한된 fail-closed 확인까지 완료된 기능 브랜치 초안이다. 운영 설치 또는 실제 재부팅 준비 완료로 간주하지 않는다.
