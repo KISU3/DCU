@@ -749,3 +749,11 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - 전용 서비스 계정으로 sudo를 통해 helper를 호출했을 때 helper가 `AUTH-FAILED`로 종료하는 것을 확인했다. 이는 sudoers 실행 경로와 fail-closed 동작을 확인한 것이며, 현재 설치된 credential의 소유권이 아직 맞지 않아 유효 HMAC 인증은 미검증이다.
 - Windows DPAPI credential 등록은 보안 검사에 의해 자동 전송 작업이 차단되어 아직 완료되지 않았다. 사용자는 `diagd-register.bat`를 한 번 실행해 새 credential을 등록해야 한다. 이후에는 `diagd-reboot.bat`만으로 요청할 수 있다.
 - 실제 재부팅 요청은 아직 보내지 않았다. 인증 성공 후 실제 helper는 reboot 직전에 resetreason 파일을 `1\\n`으로 원자 기록·동기화하고, 기록 성공 시에만 reboot syscall을 호출하도록 구성되어 있다. 현재 resetreason 파일은 없으며 diagd 시작 시 메모리 기본값 0을 유지한다.
+
+
+## Windows credential registration BAT의 PowerShell 전달 방식
+
+- 등록 BAT는 `powershell.exe -EncodedCommand`를 사용해 인라인 PowerShell을 UTF-16LE Base64로 전달한다. `cmd.exe`와 PowerShell의 중첩 따옴표 해석 충돌을 피하기 위한 기준이다.
+- PowerShell 내 SCP/SSH 실행은 native executable 호출에 인수를 개별 전달하고, SSH 원격 명령은 하나의 문자열 인수로 전달한다.
+- 등록 흐름은 32바이트 CSPRNG 비밀 생성 → SCP 임시 업로드 → Ubuntu root setter → Windows DPAPI CurrentUser 보호 저장 순서를 유지한다. 비밀값은 콘솔·로그·저장소에 출력하지 않는다.
+- BAT 수정 후 Windows PowerShell 5.1 parser 및 실제 등록 흐름을 검증하기 전까지 운영 검증 완료로 표시하지 않는다.
