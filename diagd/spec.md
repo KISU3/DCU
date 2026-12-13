@@ -287,3 +287,31 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - 재부팅 후 launchd와 diagd는 자동 실행되지 않았다. 부팅 자동 시작은 별도 systemd 연동/운영 구성 과제로 남아 있다.
 - Windows 전송은 BAT 자체가 아니라 동일한 TCP 1바이트 및 half-close 규약을 사용하는 PowerShell TCP 클라이언트로 수행했다. BAT 자체의 대화형 실행 검증은 별도다.
 - 이 시험은 실험 브랜치의 단순 IP allow-list 방식을 검증한 것이며 강한 클라이언트 인증이나 전송 암호화를 검증한 것은 아니다.
+
+
+## 16. 실제 원격 재부팅 시험 및 현재 main 기준 (2026-12-13)
+
+이 절은 앞선 설계 초안 및 당시 미검증 상태를 현재 결과로 갱신한다. 실제 재부팅은 개발용 Ubuntu의 별도 실험 clone과 격리된 시험 프로세스에서 성공적으로 검증했다. 운영 환경 설치 또는 상시 서비스 활성화가 완료된 것은 아니다.
+
+### 실제 시험 절차
+
+- `DIAGD_ENABLE_REAL_REBOOT=ON`으로 명시적 구성·빌드를 수행하고 parser self-test 통과를 확인했다. CMake 기본값은 OFF이며 기본 빌드는 실제 reboot 경로를 컴파일하지 않는다.
+- 기존 TCP 기본 포트 listener가 사용 중임을 확인해 시험 전 수동 종료·재설정하지 않았다. 실제 시험은 격리된 diagd 프로세스를 별도 TCP 포트에서 실행해 진행했다.
+- 단일 Windows 관리 클라이언트 IPv4 allow-list를 설정하고, 시험용 실행 파일에만 임시 `CAP_SYS_BOOT` file capability를 부여했다. daemon은 root가 아닌 일반 사용자로 실행했다.
+- Windows TCP 클라이언트가 ASCII `0` 한 바이트를 보낸 뒤 송신 half-close를 수행했다. 서버는 `REBOOTING` 응답을 반환했다.
+- 이후 SSH 재접속 성공 및 갱신된 Ubuntu 부팅 시각을 확인해 실제 전체 시스템 재부팅을 검증했다.
+- 시험 후 시험 바이너리의 `CAP_SYS_BOOT`을 제거하고 capability가 남지 않은 것을 확인했다.
+- sudoers, systemd, 방화벽 및 기존 운영 서비스 설정은 변경하지 않았다.
+
+### 검증 결과의 정확한 범위
+
+- **실제 Ubuntu 시스템 재부팅:** 성공 확인.
+- **TCP DRY-RUN:** 정확한 ASCII `0` 요청에 `DRY-RUN`, 잘못된 `01` 요청에 `INVALID` 반환 확인.
+- **실제 재부팅 응답:** `REBOOTING` 수신 후 SSH 복구 및 새 부팅 시각 확인.
+- **Windows BAT:** 실제 재부팅 요청은 BAT가 아니라 동일 wire protocol을 구현한 PowerShell TCP 클라이언트로 수행했다. BAT 자체 대화형 실행은 별도 검증 대상이다.
+- **자동 기동:** 재부팅 후 launchd/diagd가 자동으로 다시 실행되지 않았다. systemd 부팅 연동은 미완료다.
+- **보안:** 단일 IP allow-list는 암호학적 클라이언트 인증이나 전송 암호화를 제공하지 않는다. 운영용 인증·권한 분리는 별도 작업이다.
+
+### main 반영
+
+이 구현과 검증 결과는 PR #1을 통해 main에 병합됐다. 병합 커밋은 `10d146fea86b3eaac7895a442721e2aaaf272f3a`이다. 기본 CMake 설정의 실제 재부팅 비활성화는 유지한다.
