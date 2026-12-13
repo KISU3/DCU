@@ -269,6 +269,13 @@ static int process_client(int client_fd, const struct sockaddr_in *peer,
         return -1;
     }
 
+    reap_pending_child();
+    if (pending_child > 0) {
+        (void)send_all(client_fd, "UNAVAILABLE\n", 12);
+        fputs("diagd: previous helper child is still terminating\n", stderr);
+        return -1;
+    }
+
     char hello[MAX_LINE];
     if (read_line_timeout(client_fd, hello, sizeof(hello),
                           IO_TIMEOUT_MS, true) < 0 ||
