@@ -720,3 +720,10 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - 설치된 launchd SHA-256: 67b2a9f7876e249a72d155959cdbf2bf1221b8dcfab322fa0058d1088d013559. diagd: 043c65bc72aa5153935020043202e1f23416df9f7a0dd63c8a8a8705fe528298. helper: 1772f159d02465fa1174e6ff76095604f87be9c3eee953995a000cc177031a93.
 - systemd의 DIAGD_DRY_RUN=1을 유지했다. helper의 실제 reboot compile-time gate는 꺼져 있으며 reboot 심볼이 없는 것을 확인했다. secret provisioning, sudoers/systemd 보안 설정 변경, 인증 end-to-end, 실제 resetreason 파일 기록 및 실제 reboot는 수행하지 않았다.
 - launchd 빌드에는 기존 read() 반환값 무시 경고 2건이 남아 있으나 빌드는 성공했다. diagd/helper 빌드는 경고 없이 성공했다.
+
+
+### helper reboot compile-time opt-in
+
+- CMake option DIAGD_HELPER_ENABLE_REAL_REBOOT is separate from the diagd executable option and defaults to OFF.
+- Default helper build omits the reboot syscall symbol and returns DRY-RUN after successful authentication. The resetreason writer is compiled only when this explicit helper option is ON.
+- Ubuntu verified both configurations: default helper has no reboot symbol; an isolated opt-in helper build contains the reboot symbol and compiles successfully. The opt-in artifact was not installed or executed.
