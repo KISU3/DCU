@@ -734,3 +734,18 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - 기존 credential 파일은 존재하지만 helper가 요구하는 root 소유 mode 0600 조건과 일치하지 않는다. 비밀값은 읽거나 출력하지 않았다.
 - helper 전용 sudoers 규칙은 존재하지 않으며 systemd unit의 NoNewPrivileges=yes가 유지된다. 따라서 현재 운영 서비스에서 diagd → root helper 승격 및 HMAC 인증 reboot 흐름은 사용 가능한 상태로 간주하지 않는다.
 - 이번 요청 범위는 resetreason 코드와 바이너리 교체였으므로 credential 소유권/모드, sudoers, systemd 권한 모델은 변경하지 않았다. 권한 경계 정합화와 인증 end-to-end는 별도 승인·작업으로 남긴다.
+
+
+## Windows BAT 기반 실제 재부팅 운영 준비 (2026-12-14)
+
+- 사용자 승인에 따라 Windows 단일 BAT를 통한 실제 Ubuntu 재부팅을 위한 운영 구성을 적용했다. 공개 문서에는 실제 IP, 계정명, 호스트명 및 개인 경로를 기록하지 않는다.
+- Ubuntu 운영 복제본을 GitHub main의 342a38ccb88ddfd5cac525fec8a7ab435dcfca1d까지 fast-forward했다. 기존 미추적 `launchd/build/` 디렉터리는 보존했다.
+- Ubuntu GCC 15.2.0 / OpenSSL Crypto 3.5.5에서 별도 임시 소스·빌드 디렉터리를 사용해 diagd와 helper를 Release 빌드했다. `DIAGD_ENABLE_REAL_REBOOT=ON`, `DIAGD_HELPER_ENABLE_REAL_REBOOT=ON`으로 구성했고 diagd self-test가 통과했다. helper 바이너리에 reboot 심볼이 포함된 것을 확인했다.
+- 기존 운영 launchd, diagd, DRY-RUN helper 및 systemd unit을 root 전용 백업 디렉터리에 보존했다. launchd/diagd 바이너리는 이번 작업에서 교체하지 않았다.
+- helper 전용 sudoers 규칙을 설치하고 root 소유 helper를 배포했다. replay 및 resetreason 디렉터리를 준비했으며 resetreason 파일은 생성하거나 변경하지 않았다.
+- systemd drop-in을 적용했다. 네트워크 데몬은 전용 비root 계정으로 유지하고, 권한 상승은 인수 없는 고정 helper에 한정했다. `NoNewPrivileges=no`는 sudo의 setuid 권한 전환을 위해 helper 경로에서 필요하며, capability bounding set은 `CAP_SYS_BOOT`만 허용한다. `ProtectSystem=strict` 아래 helper의 replay/resetreason 기록 경로만 `ReadWritePaths`로 허용했다.
+- listener는 관리용 tailnet 인터페이스 주소에만 바인딩하고 Windows 관리 클라이언트의 단일 주소만 allow-list에 지정했다. 실제 주소는 공개 기록에서 생략한다.
+- systemd daemon-reload 및 서비스 재시작 후 active 상태, listener 주소/포트, systemd 권한 설정을 확인했다. Windows에서 TCP 47000 연결 테스트가 성공했다.
+- 전용 서비스 계정으로 sudo를 통해 helper를 호출했을 때 helper가 `AUTH-FAILED`로 종료하는 것을 확인했다. 이는 sudoers 실행 경로와 fail-closed 동작을 확인한 것이며, 현재 설치된 credential의 소유권이 아직 맞지 않아 유효 HMAC 인증은 미검증이다.
+- Windows DPAPI credential 등록은 보안 검사에 의해 자동 전송 작업이 차단되어 아직 완료되지 않았다. 사용자는 `diagd-register.bat`를 한 번 실행해 새 credential을 등록해야 한다. 이후에는 `diagd-reboot.bat`만으로 요청할 수 있다.
+- 실제 재부팅 요청은 아직 보내지 않았다. 인증 성공 후 실제 helper는 reboot 직전에 resetreason 파일을 `1\\n`으로 원자 기록·동기화하고, 기록 성공 시에만 reboot syscall을 호출하도록 구성되어 있다. 현재 resetreason 파일은 없으며 diagd 시작 시 메모리 기본값 0을 유지한다.
