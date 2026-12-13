@@ -662,3 +662,15 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 | 실제 재부팅 | 미실행 |
 
 운영 배포는 관리자 인증 및 권한 모델 확인 후 별도 단계로 수행한다. 기존 운영 바이너리 백업과 checksum 기록을 먼저 하고, helper·secret·replay 상태의 소유권/권한, sudoers 검증, systemd NoNewPrivileges 호환성을 확인한 뒤에만 바이너리 교체를 진행한다. 기본 DRY-RUN은 유지하며 실제 재부팅은 별도 명시 요청 없이는 수행하지 않는다.
+
+
+## Ubuntu 운영 launchd/diagd 바이너리 교체 (2026-12-13)
+
+- 사용자 요청에 따라 GitHub `main` HEAD `e348995d5f57fd99bf4ada3d91349d4f3ce301aa` 소스를 별도 임시 디렉터리에 추출하고 Ubuntu에서 Release 빌드했다.
+- launchd 및 diagd 빌드가 성공했고 `diagd --self-test`가 통과했다. launchd 컴파일에는 `read()` 반환값 무시 관련 경고 2건이 남았다.
+- 기존 운영 바이너리 두 개를 root 전용 백업 디렉터리에 보존한 뒤 `/usr/local/libexec/dcu-launchd/`의 launchd와 diagd를 새 바이너리로 교체했다.
+- 설치 파일 소유권/모드는 `root:dcu-diagd`, `0750`으로 설정했다. 설치 후 SHA-256은 launchd `67b2a9f7876e249a72d155959cdbf2bf1221b8dcfab322fa0058d1088d013559`, diagd `55c9edb6577f31f2eb957deff8d8b6a651c429c1b26bcd26d6a0d43acccdbff6`이며 빌드 산출물과 일치한다.
+- `dcu-launchd.service` 재시작 후 `active`를 확인했다. launchd가 새 diagd를 자식 프로세스로 시작했고, 실행 중 프로세스 목록에서 두 프로세스를 확인했다.
+- systemd의 기존 `DIAGD_DRY_RUN=1`, `NoNewPrivileges=true`, 빈 capability 설정은 변경하지 않았다. helper 설치, sudoers/secret 변경 및 실제 재부팅은 수행하지 않았다.
+- 기존 바이너리 백업은 보존했다. 기존 저장소의 미추적 `launchd/build/` 디렉터리도 건드리지 않았다.
+- 검증 범위는 바이너리 교체, 서비스 기동, 프로세스 및 해시 확인이다. HMAC challenge-response end-to-end 및 실제 helper 권한 경계는 아직 검증하지 않았다.
