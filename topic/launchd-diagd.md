@@ -278,3 +278,10 @@ Windows에서 BAT 한 번으로 요청하고 Ubuntu 측은 launchd가 diagd를 �
 - 실제 재부팅 전 dry-run, parser, allow-list, 비허용 클라이언트 및 권한 없는 실행 거부를 검증한다.
 
 현재 실험 브랜치에서 변경한 BAT는 실행 시 Ubuntu 주소를 입력받으며, 실제 주소나 계정명 등 환경 식별 정보는 공개 저장소에 포함하지 않는다.
+
+### 실험 브랜치 빌드 결과
+
+- 신규 별도 Ubuntu clone에서 기본 빌드(`DIAGD_ENABLE_REAL_REBOOT=OFF`) 성공 및 parser self-test 통과를 확인했다.
+- `DIAGD_ENABLE_REAL_REBOOT=ON` 명시적 빌드도 성공했고 parser self-test가 통과했다.
+- 이 단계는 컴파일과 파서 자체 검사까지만 완료했다. 실제 reboot syscall 경로를 호출하지 않았고 capability도 부여하지 않았다.
+- TCP dry-run 통합 테스트는 Local Commander 실행 승인 대기 상태로 미수행이다.
