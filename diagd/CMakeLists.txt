@@ -1,5 +1,4 @@
 cmake_minimum_required(VERSION 3.16)
-
 project(diagd LANGUAGES C)
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -11,21 +10,17 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 
 option(DIAGD_ENABLE_REAL_REBOOT "Compile the explicit Linux reboot syscall path" ON)
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 
-add_executable(diagd
-    src/main.c
-)
-
+add_executable(diagd src/main.c)
 if(DIAGD_ENABLE_REAL_REBOOT)
     target_compile_definitions(diagd PRIVATE DIAGD_ENABLE_REAL_REBOOT=1)
 endif()
-
-target_compile_options(diagd PRIVATE
-    -Wall
-    -Wextra
-    -Wpedantic
-)
-
+target_compile_options(diagd PRIVATE -Wall -Wextra -Wpedantic)
 set_target_properties(diagd PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../launchd/build"
 )
+
+add_executable(dcu-diagd-reboot-helper src/reboot_helper.c)
+target_link_libraries(dcu-diagd-reboot-helper PRIVATE OpenSSL::Crypto)
+target_compile_options(dcu-diagd-reboot-helper PRIVATE -Wall -Wextra -Wpedantic)

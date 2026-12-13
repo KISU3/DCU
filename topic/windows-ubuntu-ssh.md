@@ -185,3 +185,24 @@ ssh -i $key -o IdentitiesOnly=yes <LINUX_USER>@<UBUNTU_HOST>
 - miu 세 인스턴스를 만들었을 때 전체 종료 및 100ms 주기의 단일 재시작을 확인했다.
 - 정리 후 miu 프로세스 수 0, 임시 테스트 디렉터리 제거를 확인했다.
 - 운영 서비스에는 변경을 가하지 않았다.
+
+
+## 2026-12-13 로그인 계정 재검증
+
+- 과거 SSH 계정 후보를 다시 확인한 뒤 현재 유효한 Linux 계정으로 SSH 공개키 인증에 성공했다.
+- 접속 직후 원격 `id -un` 결과로 실제 로그인 계정을 검증했다.
+- 첫 성공 후보를 확인한 뒤 다른 후보에 대한 불필요한 인증 시도는 진행하지 않았다.
+- 접속 경로는 기존과 동일하게 Local Commander → Windows OpenSSH → Ubuntu이며, 기존 Ed25519 키를 명시하고 `IdentitiesOnly=yes`를 적용한다.
+- 실제 계정명, IP, 호스트명, 키 파일명 및 사용자별 경로는 공개 토픽에 기록하지 않는다.
+
+
+## 2026-12-13 SSH 간헐적 연결 초기화 진단 및 복구
+
+- Windows Local Commander에서 기존 Ed25519 키를 명시하고 기존에 성공한 LAN 접속 대상을 사용해 Ubuntu SSH를 재검증했다.
+- LAN 경로에서 TCP 22 연결과 공개키 인증이 성공했고, 원격 계정 및 커널 정보를 반환하는 명령을 연속 3회 실행해 모두 종료 코드 0을 확인했다.
+- Ubuntu `ssh.service`는 `active` 및 `enabled`였고 IPv4·IPv6 TCP 22 listener가 열려 있었다.
+- SSH journal에는 일부 연결의 사전 인증 단계 `Connection reset`이 기록돼 있었다. 특히 기존 오버레이 경로에서 banner/pre-auth 단계의 reset 또는 timeout이 나타났지만, LAN 경로에서는 동일 키 인증이 반복 성공했다.
+- 접속 복구를 위해 SSH 키·계정·서버 설정·방화벽을 변경하거나 ssh.service를 재시작하지 않았다. 호스트 키 검증도 유지했다.
+- 반복 작업의 기본 경로는 Local Commander → Windows OpenSSH → Ubuntu LAN 주소로 한다. 오버레이 주소는 별도 안정성 검증 전까지 기본 접속 경로로 사용하지 않는다.
+- journal의 reset 기록만으로 오버레이 터널, 네트워크 장비, SSH 서버 중 단일 근본 원인을 확정하지 않는다. 오버레이 경로 문제는 추후 별도 조사 대상으로 남긴다.
+- 공개 저장소에는 실제 주소, 계정명, 호스트명, 키 파일명, 키 지문 및 개인별 경로를 기록하지 않는다.

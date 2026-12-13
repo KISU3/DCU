@@ -1,20 +1,26 @@
-#define _POSIX_C_SOURCE 200809L
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/reboot.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define DEFAULT_PORT 47000
-#define MAX_COMMAND_BYTES 2
+#define HELPER_PATH "/usr/libexec/dcu-diagd-reboot-helper"
+#define MAX_LINE 512
+#define IO_TIMEOUT_MS 8000
+#define CHILD_EXIT_TIMEOUT_MS 1000
 
 static volatile sig_atomic_t stopping;
 
@@ -24,218 +30,456 @@ static void on_signal(int sig)
     stopping = 1;
 }
 
-static bool valid_command(const unsigned char *data, size_t length)
+static int send_all(int fd, const char *data, size_t len)
 {
-    return length == 1 && data[0] == (unsigned char)'0';
-}
-
-static int self_test(void)
-{
-    const unsigned char zero[] = {'0'};
-    const unsigned char two[] = {'0', '1'};
-    const unsigned char newline[] = {'0', '\n'};
-    if (!valid_command(zero, 1) || valid_command(zero, 0) ||
-        valid_command(two, sizeof(two)) ||
-        valid_command(newline, sizeof(newline))) {
-        fputs("diagd: parser self-test failed\n", stderr);
-        return EXIT_FAILURE;
-    }
-    puts("diagd: parser self-test passed");
-    return EXIT_SUCCESS;
-}
-
-static int send_text(int fd, const char *text)
-{
-    size_t left = strlen(text);
-    while (left) {
-        ssize_t n = send(fd, text, left, MSG_NOSIGNAL);
+    while (len > 0) {
+        ssize_t n = send(fd, data, len, MSG_NOSIGNAL);
         if (n < 0) {
             if (errno == EINTR) continue;
             return -1;
         }
-        text += n;
-        left -= (size_t)n;
+        if (n == 0) {
+            errno = EPIPE;
+            return -1;
+        }
+        data += n;
+        len -= (size_t)n;
     }
     return 0;
+}
+
+static int remaining_ms(const struct timespec *deadline)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) return -1;
+
+    long long ms = (long long)(deadline->tv_sec - now.tv_sec) * 1000LL +
+                   (deadline->tv_nsec - now.tv_nsec) / 1000000LL;
+    if (ms <= 0) return 0;
+    if (ms > 2147483647LL) return 2147483647;
+    return (int)ms;
+}
+
+static int read_line_timeout(int fd, char *out, size_t cap,
+                             int timeout_ms, bool socket_fd)
+{
+    struct timespec deadline;
+    if (clock_gettime(CLOCK_MONOTONIC, &deadline) < 0) return -1;
+    deadline.tv_sec += timeout_ms / 1000;
+    deadline.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_sec++;
+        deadline.tv_nsec -= 1000000000L;
+    }
+
+    size_t used = 0;
+    while (used + 1 < cap) {
+        int wait_ms = remaining_ms(&deadline);
+        if (wait_ms <= 0) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
+
+        struct pollfd pfd = {.fd = fd, .events = POLLIN | POLLHUP};
+        int ready;
+        do {
+            ready = poll(&pfd, 1, wait_ms);
+        } while (ready < 0 && errno == EINTR);
+        if (ready <= 0) {
+            if (ready == 0) errno = ETIMEDOUT;
+            return -1;
+        }
+        if (pfd.revents & (POLLERR | POLLNVAL)) {
+            errno = EIO;
+            return -1;
+        }
+
+        char c;
+        ssize_t n = socket_fd ? recv(fd, &c, 1, 0) : read(fd, &c, 1);
+        if (n < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+                continue;
+            return -1;
+        }
+        if (n == 0) {
+            errno = EPIPE;
+            return -1;
+        }
+        if (c == '\n') {
+            out[used] = '\0';
+            return 0;
+        }
+        if ((unsigned char)c < 0x20 || (unsigned char)c > 0x7e) {
+            errno = EINVAL;
+            return -1;
+        }
+        out[used++] = c;
+    }
+
+    errno = EMSGSIZE;
+    return -1;
+}
+
+static int write_all(int fd, const char *data, size_t len)
+{
+    while (len > 0) {
+        ssize_t n = write(fd, data, len);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (n == 0) {
+            errno = EIO;
+            return -1;
+        }
+        data += n;
+        len -= (size_t)n;
+    }
+    return 0;
+}
+
+static bool allowed_peer(const struct sockaddr_in *peer, const char *allow)
+{
+    char ip[INET_ADDRSTRLEN];
+    return inet_ntop(AF_INET, &peer->sin_addr, ip, sizeof(ip)) &&
+           strcmp(ip, allow) == 0;
+}
+
+static bool valid_hello(const char *line)
+{
+    return strcmp(line, "DCU1 HELLO") == 0;
 }
 
 static int parse_port(const char *text, unsigned short *port)
 {
-    char *end = NULL;
+    if (!text || !*text) return -1;
+    for (const char *p = text; *p; ++p) {
+        if (*p < '0' || *p > '9') return -1;
+    }
+
     errno = 0;
-    long n = strtol(text, &end, 10);
-    if (errno || end == text || *end || n < 1 || n > 65535) return -1;
-    *port = (unsigned short)n;
+    char *end = NULL;
+    long value = strtol(text, &end, 10);
+    if (errno || end == text || *end || value < 1 || value > 65535)
+        return -1;
+
+    *port = (unsigned short)value;
     return 0;
 }
 
-/* The client must send the command byte and then shutdown(SHUT_WR). */
-static int read_command(int fd, unsigned char *data, size_t *length)
+static pid_t pending_child = -1;
+
+static void reap_pending_child(void)
 {
-    struct timeval timeout = {.tv_sec = 3, .tv_usec = 0};
-    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0)
+    if (pending_child <= 0) return;
+
+    int status = 0;
+    pid_t result = waitpid(pending_child, &status, WNOHANG);
+    if (result == pending_child || (result < 0 && errno == ECHILD))
+        pending_child = -1;
+}
+
+/* Never block indefinitely while cleaning up a timed-out helper child. */
+static int terminate_child_bounded(pid_t pid, int timeout_ms)
+{
+    if (pid <= 0) return 0;
+
+    if (kill(pid, SIGKILL) < 0 && errno != ESRCH) {
+        pending_child = pid;
         return -1;
-    *length = 0;
+    }
+
+    struct timespec deadline;
+    if (clock_gettime(CLOCK_MONOTONIC, &deadline) < 0) {
+        pending_child = pid;
+        return -1;
+    }
+    deadline.tv_sec += timeout_ms / 1000;
+    deadline.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_sec++;
+        deadline.tv_nsec -= 1000000000L;
+    }
+
     for (;;) {
-        unsigned char buffer[16];
-        ssize_t n = recv(fd, buffer, sizeof(buffer), 0);
-        if (n < 0) {
-            if (errno == EINTR) continue;
+        int status = 0;
+        pid_t result = waitpid(pid, &status, WNOHANG);
+        if (result == pid || (result < 0 && errno == ECHILD))
+            return 0;
+        if (result < 0 && errno != EINTR) {
+            pending_child = pid;
             return -1;
         }
-        if (n == 0) return 0;
-        for (ssize_t i = 0; i < n; ++i) {
-            if (*length >= MAX_COMMAND_BYTES) {
-                errno = EMSGSIZE;
-                return -1;
-            }
-            data[(*length)++] = buffer[i];
-        }
+
+        int wait_ms = remaining_ms(&deadline);
+        if (wait_ms <= 0) break;
+        (void)poll(NULL, 0, wait_ms > 50 ? 50 : wait_ms);
     }
+
+    pending_child = pid;
+    errno = ETIMEDOUT;
+    return -1;
 }
 
-static bool allowed_peer(const struct sockaddr_in *peer, const char *allowed)
+static int wait_child_bounded(pid_t pid, int *status, int timeout_ms)
 {
-    char text[INET_ADDRSTRLEN];
-    return inet_ntop(AF_INET, &peer->sin_addr, text, sizeof(text)) &&
-           strcmp(text, allowed) == 0;
-}
-
-static int process_client(int fd, const struct sockaddr_in *peer,
-                          const char *allowed, bool dry_run)
-{
-    unsigned char command[MAX_COMMAND_BYTES];
-    size_t length = 0;
-    char address[INET_ADDRSTRLEN] = "unknown";
-    (void)inet_ntop(AF_INET, &peer->sin_addr, address, sizeof(address));
-
-    if (!allowed_peer(peer, allowed)) {
-        fprintf(stderr, "diagd: rejected non-allow-listed client %s\n", address);
-        (void)send_text(fd, "REJECTED\n");
-        return 0;
-    }
-    if (read_command(fd, command, &length) < 0 ||
-        !valid_command(command, length)) {
-        fprintf(stderr, "diagd: rejected invalid command from %s\n", address);
-        (void)send_text(fd, "INVALID\n");
-        return 0;
-    }
-
-    fprintf(stderr, "diagd: full-system reboot command accepted from %s\n", address);
-    if (dry_run) {
-        fputs("diagd: dry-run; reboot syscall skipped\n", stderr);
-        (void)send_text(fd, "DRY-RUN\n");
-        return 0;
-    }
-
-    (void)send_text(fd, "REBOOTING\n");
-    fputs("diagd: invoking full-system reboot\n", stderr);
-    if (reboot(RB_AUTOBOOT) < 0) {
-        fprintf(stderr, "diagd: reboot failed: %s\n", strerror(errno));
+    struct timespec deadline;
+    if (clock_gettime(CLOCK_MONOTONIC, &deadline) < 0) {
+        int saved = errno;
+        (void)terminate_child_bounded(pid, CHILD_EXIT_TIMEOUT_MS);
+        errno = saved;
         return -1;
     }
-    return 0;
+    deadline.tv_sec += timeout_ms / 1000;
+    deadline.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_sec++;
+        deadline.tv_nsec -= 1000000000L;
+    }
+
+    for (;;) {
+        pid_t result = waitpid(pid, status, WNOHANG);
+        if (result == pid) return 0;
+        if (result < 0) {
+            if (errno == EINTR) continue;
+            if (errno == ECHILD) return -1;
+            int saved = errno;
+            (void)terminate_child_bounded(pid, CHILD_EXIT_TIMEOUT_MS);
+            errno = saved;
+            return -1;
+        }
+
+        int wait_ms = remaining_ms(&deadline);
+        if (wait_ms <= 0) break;
+        (void)poll(NULL, 0, wait_ms > 50 ? 50 : wait_ms);
+    }
+
+    (void)terminate_child_bounded(pid, CHILD_EXIT_TIMEOUT_MS);
+    errno = ETIMEDOUT;
+    return -1;
+}
+
+static int process_client(int client_fd, const struct sockaddr_in *peer,
+                          const char *allow)
+{
+    struct timeval timeout = {.tv_sec = 8};
+    (void)setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO,
+                     &timeout, sizeof(timeout));
+
+    if (!allowed_peer(peer, allow)) {
+        (void)send_all(client_fd, "REJECTED\n", 9);
+        fputs("diagd: IP allow-list rejection\n", stderr);
+        return -1;
+    }
+
+    reap_pending_child();
+    if (pending_child > 0) {
+        (void)send_all(client_fd, "UNAVAILABLE\n", 12);
+        fputs("diagd: previous helper child is still terminating\n", stderr);
+        return -1;
+    }
+
+    char hello[MAX_LINE];
+    if (read_line_timeout(client_fd, hello, sizeof(hello),
+                          IO_TIMEOUT_MS, true) < 0 ||
+        !valid_hello(hello)) {
+        (void)send_all(client_fd, "INVALID\n", 8);
+        return -1;
+    }
+
+    int input_pipe[2] = {-1, -1};
+    int output_pipe[2] = {-1, -1};
+    if (pipe2(input_pipe, O_CLOEXEC) < 0 ||
+        pipe2(output_pipe, O_CLOEXEC) < 0) {
+        if (input_pipe[0] >= 0) close(input_pipe[0]);
+        if (input_pipe[1] >= 0) close(input_pipe[1]);
+        if (output_pipe[0] >= 0) close(output_pipe[0]);
+        if (output_pipe[1] >= 0) close(output_pipe[1]);
+        (void)send_all(client_fd, "UNAVAILABLE\n", 12);
+        return -1;
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(input_pipe[0]);
+        close(input_pipe[1]);
+        close(output_pipe[0]);
+        close(output_pipe[1]);
+        (void)send_all(client_fd, "UNAVAILABLE\n", 12);
+        return -1;
+    }
+
+    if (pid == 0) {
+        if (dup2(input_pipe[0], STDIN_FILENO) < 0 ||
+            dup2(output_pipe[1], STDOUT_FILENO) < 0)
+            _exit(126);
+
+        close(input_pipe[0]);
+        close(input_pipe[1]);
+        close(output_pipe[0]);
+        close(output_pipe[1]);
+        execl("/usr/bin/sudo", "sudo", "-n", HELPER_PATH, (char *)NULL);
+        _exit(127);
+    }
+
+    close(input_pipe[0]);
+    input_pipe[0] = -1;
+    close(output_pipe[1]);
+    output_pipe[1] = -1;
+
+    char challenge[MAX_LINE] = {0};
+    char auth[MAX_LINE] = {0};
+    char result[MAX_LINE] = {0};
+    bool authenticated_exchange = false;
+    int child_status = 0;
+    int rc = -1;
+
+    if (read_line_timeout(output_pipe[0], challenge, sizeof(challenge),
+                          IO_TIMEOUT_MS, false) == 0 &&
+        strncmp(challenge, "DCU1 CHALLENGE ", 15) == 0 &&
+        send_all(client_fd, challenge, strlen(challenge)) == 0 &&
+        send_all(client_fd, "\n", 1) == 0 &&
+        read_line_timeout(client_fd, auth, sizeof(auth),
+                          IO_TIMEOUT_MS, true) == 0 &&
+        strncmp(auth, "DCU1 AUTH ", 10) == 0 &&
+        write_all(input_pipe[1], auth, strlen(auth)) == 0 &&
+        write_all(input_pipe[1], "\n", 1) == 0) {
+        authenticated_exchange = true;
+    }
+
+    close(input_pipe[1]);
+    input_pipe[1] = -1;
+
+    bool got_result = authenticated_exchange &&
+        read_line_timeout(output_pipe[0], result, sizeof(result),
+                          IO_TIMEOUT_MS, false) == 0;
+    close(output_pipe[0]);
+    output_pipe[0] = -1;
+
+    if (!got_result) {
+        (void)terminate_child_bounded(pid, CHILD_EXIT_TIMEOUT_MS);
+        (void)send_all(client_fd, "AUTH-FAILED\n", 12);
+        fputs("diagd: helper exchange timed out or failed\n", stderr);
+        return -1;
+    }
+
+    if (wait_child_bounded(pid, &child_status,
+                           CHILD_EXIT_TIMEOUT_MS) < 0) {
+        (void)send_all(client_fd, "AUTH-FAILED\n", 12);
+        fputs("diagd: helper did not exit within the bounded wait\n", stderr);
+        return -1;
+    }
+
+    if (!WIFEXITED(child_status) || WEXITSTATUS(child_status) != 0 ||
+        (strcmp(result, "DRY-RUN") != 0 &&
+         strcmp(result, "REBOOTING") != 0)) {
+        (void)send_all(client_fd, "AUTH-FAILED\n", 12);
+        fputs("diagd: helper rejected request or exited unsuccessfully\n",
+              stderr);
+        return -1;
+    }
+
+    if (send_all(client_fd, result, strlen(result)) == 0 &&
+        send_all(client_fd, "\n", 1) == 0) {
+        rc = 0;
+        fputs("diagd: authenticated request processed\n", stderr);
+    }
+    return rc;
 }
 
 int main(int argc, char **argv)
 {
-    const char *bind_ip = getenv("DIAGD_BIND_ADDRESS");
-    const char *allowed_ip = getenv("DIAGD_ALLOWED_CLIENT");
+    const char *bind_address = getenv("DIAGD_BIND_ADDRESS");
+    const char *allowed_client = getenv("DIAGD_ALLOWED_CLIENT");
     const char *port_text = getenv("DIAGD_PORT");
-    const char *dry_text = getenv("DIAGD_DRY_RUN");
     unsigned short port = DEFAULT_PORT;
-    /* Fail closed: real reboot requires an explicit build-time authorization. */
-    bool dry_run = true;
-    struct in_addr parsed;
+    struct in_addr parsed_address;
 
-    if (argc == 2 && strcmp(argv[1], "--self-test") == 0) return self_test();
-    if (argc != 1) {
-        fprintf(stderr, "usage: %s [--self-test]\n", argv[0]);
-        return EXIT_FAILURE;
+    if (argc == 2 && !strcmp(argv[1], "--self-test")) {
+        unsigned short parsed_port = 0;
+        bool ok = valid_hello("DCU1 HELLO") &&
+                  !valid_hello("DCU1 HELLO extra") &&
+                  parse_port("1", &parsed_port) == 0 && parsed_port == 1 &&
+                  parse_port("65535", &parsed_port) == 0 &&
+                  parsed_port == 65535 &&
+                  parse_port("0", &parsed_port) < 0 &&
+                  parse_port("65536", &parsed_port) < 0 &&
+                  parse_port("47000x", &parsed_port) < 0 &&
+                  parse_port(" 47000", &parsed_port) < 0;
+        puts(ok ? "diagd: protocol self-test passed"
+                : "diagd: protocol self-test failed");
+        return ok ? 0 : 1;
     }
-    if (dry_text && strcmp(dry_text, "0") == 0) {
-#ifndef DIAGD_ENABLE_REAL_REBOOT
-        fputs("diagd: real reboot is disabled in this build; refusing DIAGD_DRY_RUN=0\\n", stderr);
-        return EXIT_FAILURE;
-#else
-        dry_run = false;
-#endif
-    } else if (dry_text && strcmp(dry_text, "1") != 0) {
-        fputs("diagd: DIAGD_DRY_RUN must be 0 or 1\\n", stderr);
-        return EXIT_FAILURE;
+    if (argc != 1) return 1;
+
+    if (!bind_address || !*bind_address) bind_address = "0.0.0.0";
+    if (!allowed_client || !*allowed_client) {
+        allowed_client = "127.0.0.1";
+        fputs("diagd: allow-list unset; loopback only\n", stderr);
     }
 
-    if (!bind_ip || !*bind_ip) bind_ip = "0.0.0.0";
-    if (!allowed_ip || !*allowed_ip) {
-        allowed_ip = "127.0.0.1";
-        fputs("diagd: DIAGD_ALLOWED_CLIENT is unset; only loopback clients are allowed\n", stderr);
-    } else if (inet_pton(AF_INET, allowed_ip, &parsed) != 1) {
-        fputs("diagd: DIAGD_ALLOWED_CLIENT must be an IPv4 address\n", stderr);
-        return EXIT_FAILURE;
-    }
-    if (inet_pton(AF_INET, bind_ip, &parsed) != 1 ||
+    if (inet_pton(AF_INET, bind_address, &parsed_address) != 1 ||
+        inet_pton(AF_INET, allowed_client, &parsed_address) != 1 ||
         (port_text && parse_port(port_text, &port) < 0)) {
-        fputs("diagd: invalid bind address or port configuration\n", stderr);
-        return EXIT_FAILURE;
+        fputs("diagd: invalid network configuration\n", stderr);
+        return 1;
     }
 
     struct sigaction action = {0};
     action.sa_handler = on_signal;
     sigemptyset(&action.sa_mask);
-    if (sigaction(SIGTERM, &action, NULL) < 0 ||
-        sigaction(SIGINT, &action, NULL) < 0) {
-        perror("diagd: sigaction");
-        return EXIT_FAILURE;
+    (void)sigaction(SIGTERM, &action, NULL);
+    (void)sigaction(SIGINT, &action, NULL);
+    (void)signal(SIGPIPE, SIG_IGN);
+
+    int server_fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (server_fd < 0) {
+        perror("socket");
+        return 1;
     }
 
-    int server = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (server < 0) {
-        perror("diagd: socket");
-        return EXIT_FAILURE;
-    }
-    int reuse = 1;
-    (void)setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    int one = 1;
+    (void)setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+
     struct sockaddr_in address = {0};
     address.sin_family = AF_INET;
     address.sin_port = htons(port);
-    (void)inet_pton(AF_INET, bind_ip, &address.sin_addr);
-    if (bind(server, (struct sockaddr *)&address, sizeof(address)) < 0 ||
-        listen(server, 8) < 0) {
-        perror("diagd: bind/listen");
-        close(server);
-        return EXIT_FAILURE;
+    (void)inet_pton(AF_INET, bind_address, &address.sin_addr);
+
+    if (bind(server_fd, (struct sockaddr *)&address, sizeof(address)) < 0 ||
+        listen(server_fd, 8) < 0) {
+        perror("bind/listen");
+        close(server_fd);
+        return 1;
     }
 
-    fprintf(stderr, "diagd: listening on %s:%u; client allow-list configured\n",
-            bind_ip, (unsigned int)port);
-    if (dry_run) fputs("diagd: DRY RUN enabled; reboot syscall disabled\n", stderr);
+    fprintf(stderr, "diagd: authenticated listener on %s:%u\n",
+            bind_address, port);
 
     while (!stopping) {
-        struct timeval timeout = {.tv_sec = 0, .tv_usec = 500000};
+        reap_pending_child();
+
         fd_set read_set;
         FD_ZERO(&read_set);
-        FD_SET(server, &read_set);
-        int ready = select(server + 1, &read_set, NULL, NULL, &timeout);
+        FD_SET(server_fd, &read_set);
+        struct timeval interval = {.tv_usec = 500000};
+        int ready = select(server_fd + 1, &read_set, NULL, NULL, &interval);
         if (ready < 0) {
             if (errno == EINTR) continue;
-            perror("diagd: select");
             break;
         }
         if (ready == 0) continue;
 
         struct sockaddr_in peer = {0};
-        socklen_t peer_len = sizeof(peer);
-        int client = accept4(server, (struct sockaddr *)&peer, &peer_len, SOCK_CLOEXEC);
-        if (client < 0) {
-            if (errno == EINTR) continue;
-            perror("diagd: accept");
-            continue;
-        }
-        (void)process_client(client, &peer, allowed_ip, dry_run);
-        close(client);
+        socklen_t peer_length = sizeof(peer);
+        int client_fd = accept4(server_fd, (struct sockaddr *)&peer,
+                                &peer_length, SOCK_CLOEXEC);
+        if (client_fd < 0) continue;
+        (void)process_client(client_fd, &peer, allowed_client);
+        close(client_fd);
     }
 
-    close(server);
+    close(server_fd);
     fputs("diagd: stopped\n", stderr);
-    return EXIT_SUCCESS;
+    return 0;
 }
