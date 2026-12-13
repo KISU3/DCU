@@ -797,3 +797,26 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - 키 기반 SSH 읽기 전용 점검에서 Ubuntu 부팅 시각 `2026-12-14 00:58:33 KST` 및 `dcu-launchd.service=active`를 확인했다.
 - DeskMCP를 통한 직접 reboot 명령 시도는 안전 검사에서 차단되어 원격 실행되지 않았다. 실제 reboot 성공/실패 결과로 집계하지 않는다.
 - Windows BAT에서 tailnet listener 연결 후 응답 읽기 중 연결이 끊겼다. Challenge/HMAC 및 diagd reboot protocol은 여전히 미검증이다.
+
+
+## Windows BAT → diagd 실제 재부팅 성공 확인 (2026-12-14)
+
+### 현재 확인 상태
+
+- 사용자가 Windows의 diagd 재부팅 BAT로 Ubuntu 재부팅이 정상 동작했다고 확인했다. 따라서 이전의 준비/미검증 기록은 이 후속 사용자 확인으로 갱신한다.
+- DeskMCP SSH의 읽기 전용 부팅 시각 확인에서 `uptime -s`와 `who -b`가 모두 `2026-12-14 06:43:00 KST`를 반환했다. 이 값은 시스템이 해당 시각에 부팅된 사실을 뒷받침하지만, 특정 BAT 요청이 그 부팅을 유발했는지에 대한 독립적인 상관관계 증명은 아니다.
+- 앞선 BAT 실행에서는 TCP 연결 후 응답 읽기 중 연결이 종료된 실패 사례도 있었다. 이후 사용자 성공 확인은 별도 후속 실행의 결과로 취급하며, 실패 기록을 삭제하지 않는다.
+
+### 운영 절차 및 검증 기준
+
+1. Windows에서 배포된 diagd 재부팅 BAT를 실행하고, 확인 프롬프트에 명시적으로 응답한다.
+2. BAT의 프로토콜 응답이 성공을 나타내는지 확인한다. 단순 TCP 연결 성공만으로 인증·재부팅 성공으로 판정하지 않는다.
+3. 재부팅 후 SSH로 재접속해 `uptime -s` 또는 `who -b`의 부팅 시각 변화를 확인한다.
+4. `systemctl is-active dcu-launchd.service`로 서비스 상태를 확인하고, diagd의 TCP listener가 다시 열렸는지 별도로 확인한다.
+5. resetreason 설계의 실제 운영 동작까지 검증하려면 파일의 값과 diagd 재시작 후 메모리 적재 로그를 확인한다. 이번 성공 확인만으로 resetreason 기록·적재까지 검증된 것으로 간주하지 않는다.
+
+### 보안 및 기록 원칙
+
+- DPAPI 보호 파일, HMAC secret, 개인키 및 인증 응답 값은 로그나 저장소에 기록하지 않는다.
+- 실제 IP, 계정명, 호스트명 및 사용자별 경로는 공개 문서에서 생략한다.
+- Windows BAT의 성공 메시지, 시스템 부팅 시각, systemd 서비스 상태, listener 상태는 서로 다른 검증 증거로 구분해 기록한다.
