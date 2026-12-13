@@ -149,3 +149,9 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - Ubuntu SSH 접속이 시간 초과되어 PR #5 최신 소스의 Linux 빌드, self-test, HMAC/DRY-RUN 통합 및 launchd 런타임 검증은 아직 수행되지 않았다. WSL도 사용할 수 없는 상태다.
 - helper의 replay 상태 파일 갱신은 현재 truncate 후 in-place write 방식이며, 잘못된 상태 레코드는 파서가 무시한다. 상태 갱신의 원자성 및 손상 감지·fail-closed 처리를 보강하고 테스트하기 전에는 실제 reboot 경로를 활성화하지 않는다.
 - PR #5의 현재 기본 helper 빌드는 `DCU_ENABLE_REAL_REBOOT`를 정의하지 않으므로 DRY-RUN만 수행한다. helper 설치, sudoers 변경, secret provisioning, 운영 서비스 교체 및 실제 재부팅은 검증·승인 전까지 별도 단계로 유지한다.
+
+
+### 추가 문서·런타임 검토 항목
+
+- `diagd/spec.md`의 앞부분(목적, 현재 구현 범위, 통신 초안 및 초기 TCP 규약)은 ASCII 단일 바이트 `0` 프로토콜을 현재 동작처럼 설명하지만, PR #5의 소스는 `DCU1 HELLO/CHALLENGE/AUTH`를 사용한다. 이전 프로토콜을 역사적 설명으로 명확히 표시하고 현재 구현 절을 단일 기준으로 정리해야 한다.
+- `diagd/src/main.c`는 helper pipe 응답과 `waitpid`를 동기적으로 기다리며 helper 실행 제한 시간이 없다. helper 또는 replay lock이 멈추면 단일 accept loop가 새 연결 처리를 중단할 수 있으므로, bounded timeout·helper 종료·자식 회수 경로를 추가하고 DRY-RUN에서 검증해야 한다.
