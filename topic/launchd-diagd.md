@@ -289,3 +289,27 @@ Windows에서 BAT 한 번으로 요청하고 Ubuntu 측은 launchd가 diagd를 �
 ### TCP DRY-RUN 통합 검증
 
 기존 서비스가 기본 포트 47000을 사용 중이어서 이를 건드리지 않고, 실험 브랜치의 별도 테스트 프로세스를 loopback/47002로 실행했다. ASCII `0`은 `DRY-RUN`, `01`은 `INVALID` 응답을 반환했고 로그에서 reboot syscall이 생략된 것을 확인했다. 테스트 프로세스는 종료했으며 운영 서비스와 실제 재부팅 경로는 변경하지 않았다.
+
+
+## 실제 원격 재부팅 시험 결과 (2026-12-13)
+
+별도 실험 clone과 전용 포트를 사용해 Ubuntu 전체 시스템 재부팅을 실제 수행했다.
+
+- `DIAGD_ENABLE_REAL_REBOOT=ON` 구성으로 빌드하고 parser self-test 통과를 확인했다.
+- 기존 47000 서비스와 충돌하지 않도록 격리된 diagd를 별도 포트 47002에서 실행했다. 서버는 LAN 요청을 수신하되 Windows 관리 클라이언트 단일 IPv4 allow-list를 적용했다.
+- 격리된 시험 바이너리에만 `CAP_SYS_BOOT` file capability를 임시 부여했다. daemon은 일반 사용자 권한으로 실행했고 `/proc`의 effective capability에서 `CAP_SYS_BOOT` 적용을 확인했다.
+- Windows에서 ASCII `0` 한 바이트 전송 후 TCP 송신 half-close를 수행했고 `REBOOTING` 응답을 수신했다.
+- SSH가 다시 연결되는 것을 확인했으며 Ubuntu 부팅 시각이 시험 시점으로 갱신되어 실제 전체 시스템 재부팅 성공을 확인했다.
+- 시험 종료 후 격리 바이너리의 file capability를 제거했다. 현재 `getcap` 결과는 비어 있다.
+- 재부팅 후 launchd와 diagd 프로세스는 자동으로 다시 실행되지 않았다. systemd 부팅 등록은 이번 시험 범위에서 변경하지 않았으므로 자동 기동은 미완료다.
+- Windows 테스트는 BAT 자체가 아니라 동일 TCP 1바이트/half-close 프로토콜을 사용하는 PowerShell 클라이언트로 수행했다. BAT의 대화형 실행은 별도 검증 대상이다.
+- 실제 재부팅 검증은 완료됐지만, 현재 단순 IP allow-list 프로토콜은 암호학적 인증을 제공하지 않는다. 이 실험 구성을 보안 검토 없이 운영망에 노출하지 않는다.
+
+### 현재 검증 상태 갱신
+
+- **실제 재부팅:** 별도 포트·격리 바이너리에서 성공 확인.
+- **최소 권한 시험:** 시험 바이너리에만 임시 `CAP_SYS_BOOT` 부여 후 제거 완료.
+- **기존 47000 서비스:** 시험 전 상태를 변경하지 않았으며 재부팅으로 프로세스 종료.
+- **부팅 후 자동 기동:** 미구현/미검증.
+- **Windows BAT 자체 실행:** 미검증. 동일 프로토콜을 사용하는 PowerShell TCP 클라이언트로 실제 재부팅을 검증.
+- **운영 보안:** IP allow-list만으로는 충분하지 않으며 인증·전송 보호·권한 helper 설계가 남아 있다.
