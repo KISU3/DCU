@@ -323,3 +323,14 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - 이 변경은 컴파일 경로 활성화이며, 실행 시 실제 재부팅을 자동 허용한다는 뜻은 아니다. `diagd/src/main.c`의 fail-closed 런타임 기본값은 계속 `DIAGD_DRY_RUN=1`과 동일하게 DRY-RUN이다.
 - 실제 syscall 실행은 실행 환경에서 명시적으로 `DIAGD_DRY_RUN=0`을 설정해야 하며, 프로세스에는 OS가 요구하는 재부팅 권한이 별도로 있어야 한다. 권한이 없으면 syscall은 실패한다.
 - 현재 프로토콜은 단일 IP allow-list만 사용하고 암호학적 인증·전송 암호화가 없다. 기본 빌드에 syscall 코드가 포함되는 만큼, daemon을 LAN에 노출하거나 DRY-RUN을 해제하기 전에 인증 및 최소 권한 경계를 별도로 검토해야 한다.
+
+
+## 기본 CMake ON 빌드 및 Ubuntu 재부팅 재검증 (2026-12-13)
+
+- GitHub main의 기본 CMake 설정을 별도 옵션 override 없이 Ubuntu에서 구성·빌드했다. `DIAGD_ENABLE_REAL_REBOOT:BOOL=ON`을 CMakeCache에서 확인했고 `diagd --self-test`가 통과했다.
+- 기존 실험 clone에는 실행 가능한 diagd 바이너리가 없어 삭제하지 않았다. 신규 main clone의 격리 바이너리만 별도 TCP 포트 47002에서 시험했다.
+- 시험 시 `DIAGD_DRY_RUN=0`과 단일 관리 클라이언트 allow-list를 설정하고, 시험 바이너리에만 `CAP_SYS_BOOT`을 임시 부여했다. daemon은 일반 사용자 권한으로 실행했다.
+- Windows PowerShell TCP 클라이언트가 ASCII `0`을 보내고 송신 half-close를 수행했다. `REBOOTING` 응답, SSH 재접속, 새 커널 boot ID 및 부팅 시각으로 실제 Ubuntu 전체 재부팅을 확인했다.
+- 재부팅 후 시험 바이너리의 임시 capability를 제거했으며 시험 프로세스와 TCP 47002 listener가 남아 있지 않음을 확인했다.
+- Windows BAT 자체 대화형 실행, 부팅 후 launchd/diagd 자동 기동, 암호학적 인증 및 전송 암호화는 이번 시험에서 검증하지 않았다.
+- 운영 launchd/systemd, sudoers 및 방화벽 설정은 변경하지 않았다. 이 시험은 개발용 격리 바이너리의 기능 검증이며 운영 배포 승인을 의미하지 않는다.
