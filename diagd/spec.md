@@ -241,3 +241,18 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - Windows/Ubuntu 인증 프로토콜과 제한된 권한 helper는 아직 구현되지 않았다. 이 변경은 실제 재부팅 활성화가 아니라 인증·권한 설계가 완료되기 전 우발적인 재부팅을 차단하는 fail-closed 조치다.
 - 별도 Ubuntu 작업 clone에서 CMake 빌드와 `--self-test`를 통과했다. `DIAGD_DRY_RUN=0` 실행이 실제 재부팅 모드 비활성화 메시지로 거부되는 것을 확인했다.
 - 운영 중인 launchd/diagd 프로세스와 기존 작업 clone은 변경하지 않았다. 실제 재부팅은 실행하지 않았다.
+
+
+## 9.3 단순 LAN 단일 클라이언트 방식 (별도 실험 브랜치)
+
+이 절은 `feat/simple-lan-ip-reboot` 브랜치의 단순 LAN 실험 구성을 설명한다. 기존 HMAC 인증 브랜치와 main의 기본 fail-closed 동작은 변경하지 않는다.
+
+- Windows BAT에서 Ubuntu의 IPv4 주소와 TCP 포트를 입력한다. 프로토콜은 ASCII `0` 1바이트 전송 후 TCP 송신 방향 half-close이며 기본 포트는 47000이다.
+- Ubuntu의 `DIAGD_ALLOWED_CLIENT`에는 공유기에서 DHCP 예약한 Windows 관리 PC의 IPv4 주소를 지정한다. 현재 개발 설정에서 가정하는 주소는 공개 저장소에 기록하지 않는다.
+- Ubuntu 측 `DIAGD_BIND_ADDRESS`는 LAN 연결을 받도록 `0.0.0.0`으로 설정한다. 방화벽은 TCP 47000을 해당 Windows 클라이언트에 한정해 허용하는 것이 권장된다.
+- IP allow-list는 동일 LAN에서의 단순 접근 제한일 뿐 암호학적 인증이 아니며 IP 위조 및 같은 LAN의 다른 공격자에 대한 강한 방어를 제공하지 않는다. 신뢰할 수 있는 사설망에서만 사용한다.
+- 기본 빌드는 실제 재부팅 경로를 컴파일하지 않는다. `DIAGD_ENABLE_REAL_REBOOT=ON`으로 명시적으로 빌드하고, 실행 시 `DIAGD_DRY_RUN=0`을 지정해야 실제 syscall 경로가 활성화된다.
+- 실제 reboot syscall을 수행하는 프로세스에는 Linux `CAP_SYS_BOOT` 권한이 필요하다. daemon 전체를 root로 실행하는 대신, 검토된 실행 파일에 필요한 capability만 부여하는 방식을 사용한다. capability 부여·운영 서비스 환경 변경은 별도 승인 후 수행한다.
+- 실제 재부팅 전에 기본 빌드의 dry-run, 허용 IP/비허용 IP, 잘못된 payload, capability 없는 실행 거부 및 응답 처리를 검증한다. 실제 시스템 재부팅은 별도의 명시적 승인 후 시험한다.
+
+이 브랜치의 BAT는 공개 저장소 개인정보 규칙에 따라 실제 LAN 주소를 포함하지 않는다. 실행 시 Ubuntu 주소를 입력하고, Ubuntu daemon의 환경변수에는 사용자가 예약한 Windows 클라이언트 주소를 로컬 설정으로 지정한다.
