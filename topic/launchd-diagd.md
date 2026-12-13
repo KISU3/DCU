@@ -379,3 +379,43 @@ Windows에서 BAT 한 번으로 요청하고 Ubuntu 측은 launchd가 diagd를 �
 - 현재 TCP 프로토콜은 IP allow-list뿐이며 HMAC 등 암호학적 인증·전송 암호화가 없다. 따라서 기본 빌드에서 코드가 포함된다고 해서 LAN 노출이나 실제 재부팅 실행을 운영 승인한 것으로 간주하지 않는다.
 
 기본값 변경 후에는 일반 CMake 구성·빌드와 `diagd --self-test`를 검증한다. 실제 재부팅은 이 빌드 검증에 포함하지 않는다.
+
+
+## 17. Ubuntu systemd 부팅 자동 시작
+
+launchd는 애플리케이션 감독기이며 자체적으로 OS 부팅 이벤트에 등록되지 않는다. Ubuntu에서는 systemd가 launchd 데몬을 시작·감독하고, launchd가 같은 디렉터리의 diagd를 자식 프로세스로 관리한다.
+
+### 배포 파일 및 경로
+
+- 저장소 유닛: systemd/dcu-launchd.service
+- 설치 디렉터리: /usr/local/libexec/dcu-launchd/
+- 실행 파일: launchd 및 diagd (동일 디렉터리)
+- systemd 서비스: dcu-launchd.service
+- 서비스 계정: dcu-diagd (비특권 전용 계정)
+
+기존 dcu-diagd-test.service 및 /usr/local/libexec/dcu/diagd와 별도 경로를 사용한다. 기존 서비스를 덮어쓰거나 중단하지 않는다.
+
+### 현재 안전 실행 정책
+
+- DIAGD_DRY_RUN=1: 실제 reboot syscall 비활성화
+- DIAGD_BIND_ADDRESS=127.0.0.1: loopback에서만 listen
+- DIAGD_ALLOWED_CLIENT=127.0.0.1: loopback 클라이언트만 허용
+- CapabilityBoundingSet= 및 AmbientCapabilities=: 추가 capability 없음
+- NoNewPrivileges=true와 systemd 파일시스템/커널 보호 옵션 적용
+- 로그는 systemd journal로 수집
+
+따라서 이 유닛은 Ubuntu 부팅 시 launchd와 diagd를 자동 실행하지만, 현재 구성은 로컬 DRY-RUN 검증용이다. Windows LAN 원격 재부팅을 활성화하거나 실제 reboot 권한을 부여하는 설정이 아니다. 원격 운영 전에는 암호학적 인증과 최소 권한 reboot 경계가 별도로 구현되어야 한다.
+
+### 설치 및 확인
+
+빌드 후 실행 파일을 전용 디렉터리에 설치하고 systemd/dcu-launchd.service를 /etc/systemd/system/에 설치한다. 이후 다음 명령으로 등록·시작한다.
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now dcu-launchd.service
+systemctl is-enabled dcu-launchd.service
+systemctl is-active dcu-launchd.service
+journalctl -u dcu-launchd.service -n 50 --no-pager
+```
+
+systemctl enable은 다음 부팅 시 자동 시작을 등록한다. systemctl is-active는 현재 실행 상태를 확인한다. 실제 전체 재부팅을 통한 재기동 검증은 별도 개발 장비 승인 후 수행한다.
