@@ -2,6 +2,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -11,11 +12,14 @@
 #include <sys/time.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define DEFAULT_PORT 47000
 #define HELPER_PATH "/usr/libexec/dcu-diagd-reboot-helper"
 #define MAX_LINE 512
+#define IO_TIMEOUT_MS 8000
+#define CHILD_EXIT_TIMEOUT_MS 1000
 
 static volatile sig_atomic_t stopping;
 
@@ -25,72 +29,110 @@ static void on_signal(int sig)
     stopping = 1;
 }
 
-static int send_all(int fd, const char *p, size_t n)
+static int send_all(int fd, const char *data, size_t len)
 {
-    while (n) {
-        ssize_t k = send(fd, p, n, MSG_NOSIGNAL);
-        if (k < 0) {
+    while (len > 0) {
+        ssize_t n = send(fd, data, len, MSG_NOSIGNAL);
+        if (n < 0) {
             if (errno == EINTR) continue;
             return -1;
         }
-        p += k;
-        n -= (size_t)k;
+        if (n == 0) {
+            errno = EPIPE;
+            return -1;
+        }
+        data += n;
+        len -= (size_t)n;
     }
     return 0;
 }
 
-static int read_line_fd(int fd, char *out, size_t cap)
+static int remaining_ms(const struct timespec *deadline)
 {
-    size_t n = 0;
-    while (n + 1 < cap) {
-        char c;
-        ssize_t k = recv(fd, &c, 1, 0);
-        if (k < 0) {
-            if (errno == EINTR) continue;
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) return -1;
+
+    long long ms = (long long)(deadline->tv_sec - now.tv_sec) * 1000LL +
+                   (deadline->tv_nsec - now.tv_nsec) / 1000000LL;
+    if (ms <= 0) return 0;
+    if (ms > 2147483647LL) return 2147483647;
+    return (int)ms;
+}
+
+static int read_line_timeout(int fd, char *out, size_t cap,
+                             int timeout_ms, bool socket_fd)
+{
+    struct timespec deadline;
+    if (clock_gettime(CLOCK_MONOTONIC, &deadline) < 0) return -1;
+    deadline.tv_sec += timeout_ms / 1000;
+    deadline.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_sec++;
+        deadline.tv_nsec -= 1000000000L;
+    }
+
+    size_t used = 0;
+    while (used + 1 < cap) {
+        int wait_ms = remaining_ms(&deadline);
+        if (wait_ms <= 0) {
+            errno = ETIMEDOUT;
             return -1;
         }
-        if (k == 0) return -1;
+
+        struct pollfd pfd = {.fd = fd, .events = POLLIN | POLLHUP};
+        int ready;
+        do {
+            ready = poll(&pfd, 1, wait_ms);
+        } while (ready < 0 && errno == EINTR);
+        if (ready <= 0) {
+            if (ready == 0) errno = ETIMEDOUT;
+            return -1;
+        }
+        if (pfd.revents & (POLLERR | POLLNVAL)) {
+            errno = EIO;
+            return -1;
+        }
+
+        char c;
+        ssize_t n = socket_fd ? recv(fd, &c, 1, 0) : read(fd, &c, 1);
+        if (n < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+                continue;
+            return -1;
+        }
+        if (n == 0) {
+            errno = EPIPE;
+            return -1;
+        }
         if (c == '\n') {
-            out[n] = '\0';
+            out[used] = '\0';
             return 0;
         }
-        if ((unsigned char)c < 0x20 || (unsigned char)c > 0x7e) return -1;
-        out[n++] = c;
+        if ((unsigned char)c < 0x20 || (unsigned char)c > 0x7e) {
+            errno = EINVAL;
+            return -1;
+        }
+        out[used++] = c;
     }
+
+    errno = EMSGSIZE;
     return -1;
 }
 
-static int read_line_pipe(int fd, char *out, size_t cap)
+static int write_all(int fd, const char *data, size_t len)
 {
-    size_t n = 0;
-    while (n + 1 < cap) {
-        char c;
-        ssize_t k = read(fd, &c, 1);
-        if (k < 0) {
+    while (len > 0) {
+        ssize_t n = write(fd, data, len);
+        if (n < 0) {
             if (errno == EINTR) continue;
             return -1;
         }
-        if (k == 0) return -1;
-        if (c == '\n') {
-            out[n] = '\0';
-            return 0;
-        }
-        if ((unsigned char)c < 0x20 || (unsigned char)c > 0x7e) return -1;
-        out[n++] = c;
-    }
-    return -1;
-}
-
-static int write_all(int fd, const char *p, size_t n)
-{
-    while (n) {
-        ssize_t k = write(fd, p, n);
-        if (k < 0) {
-            if (errno == EINTR) continue;
+        if (n == 0) {
+            errno = EIO;
             return -1;
         }
-        p += k;
-        n -= (size_t)k;
+        data += n;
+        len -= (size_t)n;
     }
     return 0;
 }
@@ -107,21 +149,70 @@ static bool valid_hello(const char *line)
     return strcmp(line, "DCU1 HELLO") == 0;
 }
 
-static int parse_port(const char *s, unsigned short *port)
+static int parse_port(const char *text, unsigned short *port)
 {
-    char *end = NULL;
+    if (!text || !*text) return -1;
+    for (const char *p = text; *p; ++p) {
+        if (*p < '0' || *p > '9') return -1;
+    }
+
     errno = 0;
-    long n = strtol(s, &end, 10);
-    if (errno || end == s || *end || n < 1 || n > 65535) return -1;
-    *port = (unsigned short)n;
+    char *end = NULL;
+    long value = strtol(text, &end, 10);
+    if (errno || end == text || *end || value < 1 || value > 65535)
+        return -1;
+
+    *port = (unsigned short)value;
     return 0;
+}
+
+static int wait_child_bounded(pid_t pid, int *status, int timeout_ms)
+{
+    struct timespec deadline;
+    if (clock_gettime(CLOCK_MONOTONIC, &deadline) < 0) return -1;
+    deadline.tv_sec += timeout_ms / 1000;
+    deadline.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_sec++;
+        deadline.tv_nsec -= 1000000000L;
+    }
+
+    for (;;) {
+        pid_t result = waitpid(pid, status, WNOHANG);
+        if (result == pid) return 0;
+        if (result < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+
+        int wait_ms = remaining_ms(&deadline);
+        if (wait_ms <= 0) break;
+        (void)poll(NULL, 0, wait_ms > 50 ? 50 : wait_ms);
+    }
+
+    (void)kill(pid, SIGKILL);
+    while (waitpid(pid, status, 0) < 0) {
+        if (errno == EINTR) continue;
+        return -1;
+    }
+    errno = ETIMEDOUT;
+    return -1;
+}
+
+static void stop_child(pid_t pid)
+{
+    int status = 0;
+    if (pid <= 0) return;
+    (void)kill(pid, SIGKILL);
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    }
 }
 
 static int process_client(int client_fd, const struct sockaddr_in *peer,
                           const char *allow)
 {
     struct timeval timeout = {.tv_sec = 8};
-    (void)setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO,
+    (void)setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO,
                      &timeout, sizeof(timeout));
 
     if (!allowed_peer(peer, allow)) {
@@ -131,21 +222,21 @@ static int process_client(int client_fd, const struct sockaddr_in *peer,
     }
 
     char hello[MAX_LINE];
-    if (read_line_fd(client_fd, hello, sizeof(hello)) < 0 ||
+    if (read_line_timeout(client_fd, hello, sizeof(hello),
+                          IO_TIMEOUT_MS, true) < 0 ||
         !valid_hello(hello)) {
         (void)send_all(client_fd, "INVALID\n", 8);
         return -1;
     }
 
-    int input_pipe[2];
-    int output_pipe[2];
-    if (pipe(input_pipe) < 0) {
-        (void)send_all(client_fd, "UNAVAILABLE\n", 12);
-        return -1;
-    }
-    if (pipe(output_pipe) < 0) {
-        close(input_pipe[0]);
-        close(input_pipe[1]);
+    int input_pipe[2] = {-1, -1};
+    int output_pipe[2] = {-1, -1};
+    if (pipe2(input_pipe, O_CLOEXEC) < 0 ||
+        pipe2(output_pipe, O_CLOEXEC) < 0) {
+        if (input_pipe[0] >= 0) close(input_pipe[0]);
+        if (input_pipe[1] >= 0) close(input_pipe[1]);
+        if (output_pipe[0] >= 0) close(output_pipe[0]);
+        if (output_pipe[1] >= 0) close(output_pipe[1]);
         (void)send_all(client_fd, "UNAVAILABLE\n", 12);
         return -1;
     }
@@ -162,9 +253,9 @@ static int process_client(int client_fd, const struct sockaddr_in *peer,
 
     if (pid == 0) {
         if (dup2(input_pipe[0], STDIN_FILENO) < 0 ||
-            dup2(output_pipe[1], STDOUT_FILENO) < 0) {
+            dup2(output_pipe[1], STDOUT_FILENO) < 0)
             _exit(126);
-        }
+
         close(input_pipe[0]);
         close(input_pipe[1]);
         close(output_pipe[0]);
@@ -174,50 +265,65 @@ static int process_client(int client_fd, const struct sockaddr_in *peer,
     }
 
     close(input_pipe[0]);
+    input_pipe[0] = -1;
     close(output_pipe[1]);
+    output_pipe[1] = -1;
 
-    char challenge[MAX_LINE];
-    char auth[MAX_LINE];
-    char result[MAX_LINE];
+    char challenge[MAX_LINE] = {0};
+    char auth[MAX_LINE] = {0};
+    char result[MAX_LINE] = {0};
+    bool authenticated_exchange = false;
+    int child_status = 0;
     int rc = -1;
-    bool auth_forwarded = false;
 
-    if (read_line_pipe(output_pipe[0], challenge, sizeof(challenge)) == 0 &&
+    if (read_line_timeout(output_pipe[0], challenge, sizeof(challenge),
+                          IO_TIMEOUT_MS, false) == 0 &&
         strncmp(challenge, "DCU1 CHALLENGE ", 15) == 0 &&
         send_all(client_fd, challenge, strlen(challenge)) == 0 &&
         send_all(client_fd, "\n", 1) == 0 &&
-        read_line_fd(client_fd, auth, sizeof(auth)) == 0 &&
+        read_line_timeout(client_fd, auth, sizeof(auth),
+                          IO_TIMEOUT_MS, true) == 0 &&
         strncmp(auth, "DCU1 AUTH ", 10) == 0 &&
         write_all(input_pipe[1], auth, strlen(auth)) == 0 &&
         write_all(input_pipe[1], "\n", 1) == 0) {
-        auth_forwarded = true;
+        authenticated_exchange = true;
     }
 
     close(input_pipe[1]);
+    input_pipe[1] = -1;
 
-    if (auth_forwarded &&
-        read_line_pipe(output_pipe[0], result, sizeof(result)) == 0) {
-        if (send_all(client_fd, result, strlen(result)) == 0 &&
-            send_all(client_fd, "\n", 1) == 0 &&
-            (!strcmp(result, "DRY-RUN") || !strcmp(result, "REBOOTING"))) {
-            rc = 0;
-        }
-    } else {
-        (void)send_all(client_fd, "AUTH-FAILED\n", 12);
-    }
-
+    bool got_result = authenticated_exchange &&
+        read_line_timeout(output_pipe[0], result, sizeof(result),
+                          IO_TIMEOUT_MS, false) == 0;
     close(output_pipe[0]);
+    output_pipe[0] = -1;
 
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno == EINTR) continue;
-        status = -1;
-        break;
+    if (!got_result) {
+        stop_child(pid);
+        (void)send_all(client_fd, "AUTH-FAILED\n", 12);
+        fputs("diagd: helper exchange timed out or failed\n", stderr);
+        return -1;
     }
 
-    if (rc < 0) {
-        fputs("diagd: authentication/helper failure\n", stderr);
-    } else {
+    if (wait_child_bounded(pid, &child_status,
+                           CHILD_EXIT_TIMEOUT_MS) < 0) {
+        (void)send_all(client_fd, "AUTH-FAILED\n", 12);
+        fputs("diagd: helper did not exit within the bounded wait\n", stderr);
+        return -1;
+    }
+
+    if (!WIFEXITED(child_status) || WEXITSTATUS(child_status) != 0 ||
+        (strcmp(result, "DRY-RUN") != 0 &&
+         strcmp(result, "REBOOTING") != 0)) {
+        (void)send_all(client_fd, "AUTH-FAILED\n", 12);
+        fputs("diagd: helper rejected request or exited unsuccessfully\n",
+              stderr);
+        return -1;
+    }
+
+    if (send_all(client_fd, result, strlen(result)) == 0 &&
+        send_all(client_fd, "\n", 1) == 0) {
+        rc = 0;
         fputs("diagd: authenticated request processed\n", stderr);
     }
     return rc;
@@ -240,7 +346,8 @@ int main(int argc, char **argv)
                   parsed_port == 65535 &&
                   parse_port("0", &parsed_port) < 0 &&
                   parse_port("65536", &parsed_port) < 0 &&
-                  parse_port("47000x", &parsed_port) < 0;
+                  parse_port("47000x", &parsed_port) < 0 &&
+                  parse_port(" 47000", &parsed_port) < 0;
         puts(ok ? "diagd: protocol self-test passed"
                 : "diagd: protocol self-test failed");
         return ok ? 0 : 1;
