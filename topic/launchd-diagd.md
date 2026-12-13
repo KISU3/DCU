@@ -727,3 +727,10 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 - CMake option DIAGD_HELPER_ENABLE_REAL_REBOOT is separate from the diagd executable option and defaults to OFF.
 - Default helper build omits the reboot syscall symbol and returns DRY-RUN after successful authentication. The resetreason writer is compiled only when this explicit helper option is ON.
 - Ubuntu verified both configurations: default helper has no reboot symbol; an isolated opt-in helper build contains the reboot symbol and compiles successfully. The opt-in artifact was not installed or executed.
+
+
+### 운영 helper 권한 경계 확인 (2026-12-13)
+
+- 기존 credential 파일은 존재하지만 helper가 요구하는 root 소유 mode 0600 조건과 일치하지 않는다. 비밀값은 읽거나 출력하지 않았다.
+- helper 전용 sudoers 규칙은 존재하지 않으며 systemd unit의 NoNewPrivileges=yes가 유지된다. 따라서 현재 운영 서비스에서 diagd → root helper 승격 및 HMAC 인증 reboot 흐름은 사용 가능한 상태로 간주하지 않는다.
+- 이번 요청 범위는 resetreason 코드와 바이너리 교체였으므로 credential 소유권/모드, sudoers, systemd 권한 모델은 변경하지 않았다. 권한 경계 정합화와 인증 end-to-end는 별도 승인·작업으로 남긴다.
