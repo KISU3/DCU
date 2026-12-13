@@ -256,3 +256,11 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - 실제 재부팅 전에 기본 빌드의 dry-run, 허용 IP/비허용 IP, 잘못된 payload, capability 없는 실행 거부 및 응답 처리를 검증한다. 실제 시스템 재부팅은 별도의 명시적 승인 후 시험한다.
 
 이 브랜치의 BAT는 공개 저장소 개인정보 규칙에 따라 실제 LAN 주소를 포함하지 않는다. 실행 시 Ubuntu 주소를 입력하고, Ubuntu daemon의 환경변수에는 사용자가 예약한 Windows 클라이언트 주소를 로컬 설정으로 지정한다.
+
+### 실험 브랜치 빌드 결과
+
+- Windows Local Commander → SSH → Ubuntu에서 새 별도 clone을 생성해 작업했다. 기존 작업 clone과 운영 서비스는 건드리지 않았다.
+- 기본 설정(`DIAGD_ENABLE_REAL_REBOOT=OFF`)으로 CMake 빌드에 성공했고 parser self-test가 통과했다.
+- 명시적 옵션(`DIAGD_ENABLE_REAL_REBOOT=ON`)으로도 CMake 빌드에 성공했고 parser self-test가 통과했다.
+- 두 빌드 모두 컴파일만 수행했다. 실제 재부팅 요청, capability 부여, launchd 운영 환경 변경은 하지 않았다.
+- TCP dry-run 통합 검증은 Local Commander의 실행 승인 상태가 완료되지 않아 아직 실행하지 않았다.
