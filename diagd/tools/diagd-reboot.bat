@@ -1,41 +1,28 @@
 @echo off
 setlocal
-title DCU diagd reboot client
-
-echo ==========================================
-echo   DCU diagd - Ubuntu system reboot request
-echo ==========================================
-echo WARNING: This may reboot the entire remote Ubuntu system.
-echo.
-
-set /p "DIAGD_HOST=Enter Ubuntu host IPv4 address or hostname: "
+title DCU diagd authenticated reboot
+set /p "DIAGD_HOST=Ubuntu host: "
 if not defined DIAGD_HOST (
-    echo [ERROR] Host is required.
-    pause
-    exit /b 1
+ echo Host required.
+ exit /b 1
 )
-
 set "DIAGD_PORT=47000"
-set /p "DIAGD_PORT_INPUT=TCP port [47000]: "
-if not "%DIAGD_PORT_INPUT%"=="" set "DIAGD_PORT=%DIAGD_PORT_INPUT%"
-
-echo.
-echo Target: %DIAGD_HOST%:%DIAGD_PORT%
-echo Command: ASCII 0 (full system reboot request)
-echo.
-set "DIAGD_CONFIRM="
-set /p "DIAGD_CONFIRM=Type REBOOT to send the command: "
-if /i not "%DIAGD_CONFIRM%"=="REBOOT" (
-    echo Cancelled. No command was sent.
-    pause
-    exit /b 0
+set /p "DIAGD_PORT=TCP port [47000]: "
+if not defined DIAGD_PORT set "DIAGD_PORT=47000"
+set "DIAGD_SECRET=%LOCALAPPDATA%\DCU\diagd.key.dpapi"
+if not exist "%DIAGD_SECRET%" (
+ echo Credential missing. Run diagd-register.bat first.
+ pause
+ exit /b 2
 )
-
-rem Keep user input in environment variables to avoid quoting/Unicode path issues.
-rem All TCP work is performed inline by Windows PowerShell; no PS1 sidecar is required.
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $client=$null; $stream=$null; try { $port=0; if (-not [int]::TryParse($env:DIAGD_PORT,[ref]$port) -or $port -lt 1 -or $port -gt 65535) { throw ('Invalid TCP port: '+$env:DIAGD_PORT) }; Write-Host ('[INFO] Connecting to {0}:{1} ...' -f $env:DIAGD_HOST,$port); $client=[System.Net.Sockets.TcpClient]::new(); $client.ReceiveTimeout=5000; $client.SendTimeout=5000; $client.Connect($env:DIAGD_HOST,$port); $stream=$client.GetStream(); $command=[byte[]](0x30); $stream.Write($command,0,1); $stream.Flush(); $client.Client.Shutdown([System.Net.Sockets.SocketShutdown]::Send); $buffer=New-Object byte[] 256; $response=New-Object System.IO.MemoryStream; while (($count=$stream.Read($buffer,0,$buffer.Length)) -gt 0) { $response.Write($buffer,0,$count); if ($response.Length -gt 1024) { throw 'Response exceeded the 1024-byte safety limit.' } }; $reply=[System.Text.Encoding]::ASCII.GetString($response.ToArray()).Trim(); Write-Host ('[INFO] diagd response: '+$reply); switch ($reply) { 'DRY-RUN' { Write-Host '[OK] Request accepted in dry-run mode. No reboot was performed.'; exit 0 } 'REBOOTING' { Write-Warning 'diagd accepted the reboot request. The remote system may now restart.'; exit 0 } 'INVALID' { throw 'diagd rejected the command format.' } 'REJECTED' { throw 'diagd rejected the client or reboot request.' } default { throw ('Unexpected or empty response from diagd: '+$reply) } } } catch { Write-Host ('[ERROR] '+$_.Exception.Message) -ForegroundColor Red; exit 1 } finally { if ($stream) { $stream.Dispose() }; if ($client) { $client.Dispose() } }";
-set "RESULT=%ERRORLEVEL%"
-echo.
-if not "%RESULT%"=="0" echo [ERROR] Request failed. Check the message above.
+echo Target: %DIAGD_HOST%:%DIAGD_PORT%
+echo This request may reboot the entire Ubuntu system.
+set /p "CONFIRM=Type REBOOT to continue: "
+if /i not "%CONFIRM%"=="REBOOT" (
+ echo Cancelled.
+ exit /b 0
+)
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $c=$null; $s=$null; try { $p=0; if(-not [int]::TryParse($env:DIAGD_PORT,[ref]$p) -or $p -lt 1 -or $p -gt 65535){throw 'Invalid port'}; Add-Type -AssemblyName System.Security; $raw=[IO.File]::ReadAllBytes($env:DIAGD_SECRET); $key=[Security.Cryptography.ProtectedData]::Unprotect($raw,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser); if($key.Length -ne 32){throw 'Invalid credential length'}; $c=New-Object Net.Sockets.TcpClient; $c.ReceiveTimeout=8000; $c.SendTimeout=8000; $c.Connect($env:DIAGD_HOST,$p); $s=$c.GetStream(); $w=New-Object IO.StreamWriter($s,[Text.Encoding]::ASCII,1024,$true); $w.NewLine=[char]10; $w.WriteLine('DCU1 HELLO'); $w.Flush(); $r=New-Object IO.StreamReader($s,[Text.Encoding]::ASCII,$false,1024,$true); $line=$r.ReadLine(); $f=$line.Split(' '); if($f.Length -ne 4 -or $f[0] -ne 'DCU1' -or $f[1] -ne 'CHALLENGE'){throw 'Invalid server challenge'}; $issued=[long]$f[2]; $nonce=$f[3]; if($nonce -notmatch '^[0-9a-f]{64}$' -or [Math]::Abs(([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())-$issued) -gt 30){throw 'Expired or malformed challenge'}; $payload=([string]::Join([char]10,@('DCU1','windows-admin',[string]$issued,$nonce,'reboot')))+[char]10; $h=[Security.Cryptography.HMACSHA256]::new($key); try{$mac=[BitConverter]::ToString($h.ComputeHash([Text.Encoding]::UTF8.GetBytes($payload))).Replace('-','').ToLowerInvariant()}finally{$h.Dispose();[Array]::Clear($key,0,$key.Length)}; $w.WriteLine('DCU1 AUTH windows-admin '+$mac); $w.Flush(); $reply=$r.ReadLine(); Write-Host ('Server: '+$reply); if($reply -eq 'DRY-RUN'){Write-Host 'Authenticated. No reboot performed.'} elseif($reply -eq 'REBOOTING'){Write-Warning 'Reboot request accepted.'} else {throw ('Request rejected: '+$reply)} } catch {Write-Host ('ERROR: '+$_.Exception.Message) -ForegroundColor Red; exit 1} finally {if($s){$s.Dispose()};if($c){$c.Dispose()}}"
+set "RC=%ERRORLEVEL%"
 pause
-exit /b %RESULT%
+exit /b %RC%
