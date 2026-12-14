@@ -967,3 +967,23 @@ ss -ltn
 - 재시도 횟수 제한은 두지 않는다. 이는 launchd의 정적 앱 관리 범위 안에서 실행 실패/종료에 대한 재시도 빈도만 제한하며, systemd의 launchd 감독 정책과는 별개다.
 - 구현 파일: `launchd/src/main.c`; 설계 기준: `launchd/SPEC.md`.
 - 2026-12-14 기준 GitHub main 반영까지 완료. 현재 DeskMCP 정책에서 SSH 개인키 경로가 허용 작업공간 밖에 있고 과거 세션 이력용 upstream 도구도 연결되어 있지 않아, 이 변경의 Ubuntu 빌드·런타임 테스트는 아직 수행하지 못했다. 따라서 운영 검증 완료로 간주하지 않는다.
+
+
+## 2026-12-15 Ubuntu 런타임 검증 결과
+
+### launchd 앱별 backoff
+
+- GitHub main의 `d5b6ca7a2b3188da94b043cbb336c2c717d988f7`를 Ubuntu의 별도 detached worktree에 동기화했다. 기존 `~/DCU`의 수정·미추적 파일은 보존했다.
+- CMake configure 및 launchd 빌드가 성공했다.
+- 실행 권한이 없는 sibling diagd 파일을 이용한 시작 실패 테스트에서 2.6초 동안 1000ms backoff 로그 3회를 확인했다.
+- 즉시 종료하는 임시 diagd 자식 테스트에서 3회 실행 및 종료 후 backoff 로그 3회를 확인했다. 실행 간격은 1105ms, 1100ms였다.
+- 운영 systemd 서비스와 설치 바이너리는 변경하지 않았다. 정적 레지스트리는 diagd 하나이므로 다중 앱 독립성 검증은 남아 있다.
+
+### 운영 diagd resetreason 조회
+
+- 운영 `dcu-launchd.service`가 active/running이며 서비스 계정이 `dcu-diagd`임을 확인했다.
+- 설치된 서비스 계정의 effective sudo 정책에서 `get_reset_reason` helper action 허용을 확인했고, `visudo -c`가 통과했다.
+- Windows의 DPAPI CurrentUser credential 파일은 존재 여부와 메타데이터만 확인했다. credential 원문은 읽거나 출력하지 않았다.
+- main 브랜치의 `diagd/tools/diagd-get-resetreason.bat`를 Windows 작업공간에 가져와 실제 대화형 BAT로 실행했다. DCU1 challenge-response 인증 조회가 성공해 `RESET_REASON 1`을 반환했고 BAT 종료 코드 0을 확인했다.
+- 이 요청은 읽기 전용 `get_reset_reason` action이다. reboot action은 호출하지 않았으며 실제 재부팅, 서비스 재시작, 운영 파일 변경은 수행하지 않았다.
+- 운영 systemd drop-in이 저장소 기본 loopback 설정과 다른 bind/allow-list 및 권한 설정을 적용 중인 점을 확인했다. 이번 작업에서는 해당 운영 설정을 변경하지 않았다. 운영 정책 변경은 별도 검토 대상으로 남긴다.
