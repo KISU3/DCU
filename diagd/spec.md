@@ -600,3 +600,14 @@ diagd/CMakeLists.txt에는 이름이 비슷하지만 서로 다른 두 옵션이
 - diagd/AUTHENTICATED-REBOOT.md와 topic/diagd-authenticated-reboot.md는 DCU-REBOOT-V1 및 이전 사용자 소유 key/systemd-unit 경로를 설명하는 LEGACY 문서다. 현재 운영·설치 절차로 사용하지 않는다.
 - 섹션 17~20은 설계·구현 이력으로 유지한다. 섹션 21의 과거 검증 경계 및 상태는 해당 날짜의 스냅샷이며 현재 main의 구현 상태를 설명하는 기준으로 사용하지 않는다.
 - 실제 운영 호스트의 설치 상태, systemd effective unit, secret 파일 메타데이터, Windows-서버 HMAC end-to-end 및 helper reboot 옵션으로 실제 재부팅 가능한 상태인지는 이 문서의 소스 확인만으로 확정하지 않는다. 각 항목은 운영 환경에서 별도 검증한다.
+
+
+## 24. Resetreason consumption and authenticated query implementation
+
+- diagd startup loads a valid root-owned resetreason marker into process memory and then unlinks the marker. Missing or invalid markers retain the default value 0; invalid markers are preserved. If unlink fails, the loaded in-memory value is retained and an error is logged.
+- The client query frame is `DCU1 HELLO GET_RESET_REASON`. The helper receives the fixed `get_reset_reason` action and includes that action in the HMAC canonical payload. The reboot client continues to authenticate the `reboot` action.
+- After successful helper authentication and replay recording, the query action returns `AUTH-OK` to diagd and exits without entering the reboot compile-time branch. diagd then responds from its startup-captured memory value as `RESET_REASON 0\n` or `RESET_REASON 1\n`.
+- Query requests use the same IP allow-list, secret validation, challenge TTL, HMAC verification, and nonce replay store as reboot requests. Query does not reread, create, modify, or unlink the marker.
+- Windows client: `diagd/tools/diagd-get-resetreason.bat`. It uses the existing DPAPI CurrentUser credential and action-specific HMAC.
+- The daemon protocol self-test now includes acceptance of the query HELLO frame.
+- Verification pending: compile/build on Ubuntu, daemon self-test, helper fail-closed behavior, Windows PowerShell/BAT parser and end-to-end authenticated query. No production installation, service restart, or actual reboot is part of this change.
