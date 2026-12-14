@@ -239,3 +239,18 @@ DeskMCP는 기존 Local Commander 경로와 별개로 Windows에서 Ubuntu 개�
 - 등록 BAT가 Ubuntu setter의 `Credential updated.`와 Windows DPAPI 저장 완료 메시지를 모두 출력하면 최초 등록 절차가 성공한 것으로 판정할 수 있다. 다만 이는 Ubuntu secret 파일의 root 소유·0600 권한, daemon/helper 상태 또는 HMAC challenge-response 검증을 대신하지 않는다.
 - 비대화형 SSH의 `BatchMode=yes` 점검 실패는 공개키 인증 준비가 안 됐음을 뜻할 수 있으며, 대화형 비밀번호 인증을 사용한 최초 등록 성공과는 구분해 기록한다.
 - 등록 이후 실제 reboot helper가 활성화된 환경에서는 유효 HMAC 요청 자체가 시스템 재부팅을 유발할 수 있다. 안전한 비재부팅 검증 경로가 확인되지 않았다면 단순 인증 시험 목적으로 유효 요청을 보내지 않는다.
+
+
+## 2026-12-14 비대화형 SSH 키 인증 성공 절차 확정
+
+- DeskMCP를 통해 Windows에서 기존 SSH 개인키를 명령행의 -i 옵션으로 명시하고 Ubuntu SSH 접속을 재검증했다.
+- IdentitiesOnly=yes, BatchMode=yes, 연결 시간 제한을 적용한 비대화형 SSH에서 비밀번호 프롬프트 없이 인증에 성공했다. 원격에서 기본 시스템 식별 명령을 실행하고 종료 코드 0을 확인했다.
+- 이 성공으로 현재 Windows SSH agent의 실행 여부는 접속 성공의 전제 조건이 아님을 확인했다. 기존 키를 명시적으로 지정하는 경로를 우선한다.
+- 재사용 규칙: 매번 접속 시도 전에 RULES.md, 이 토픽, 최근 날짜별 로그에서 과거 성공 명령을 먼저 확인한다. 기존 키를 메타데이터로만 확인하고 -i로 지정한다. agent 상태만 보고 키 인증 실패를 단정하지 않는다.
+- 표준 명령 형태는 다음과 같다. 실제 값은 로컬 환경과 승인된 이력에서 확인하고 공개 문서에는 자리표시자만 둔다.
+
+```powershell
+ssh -i "<SSH_PRIVATE_KEY_FILE>" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=yes <LINUX_USER>@<UBUNTU_HOST> "printf 'SSH_OK '; hostname; id -un; uname -srm"
+```
+
+- 개인키 내용, 실제 접속 주소, 계정명, 호스트명 및 사용자별 경로는 조회·출력·공개 기록하지 않는다. 접속 검증은 실제 원격 출력과 종료 코드로 판정한다.
