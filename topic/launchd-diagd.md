@@ -981,3 +981,13 @@ ss -ltn
 - 최신 diagd는 helper에 명시적 `reboot` 또는 `get_reset_reason` 인자를 전달하므로 현재 설치 규칙과 일치하지 않는다. 실제 query BAT는 challenge 전에 실패했다.
 - **무인자 helper는 실행하지 않았다.** 유효 HMAC 입력 시 실제 재부팅으로 이어질 수 있으므로 이 경로를 검증 목적으로 호출하지 않는다.
 - 운영 sudoers 및 systemd 설정을 변경하지 않았다. 후속 조치는 기존 규칙을 helper의 두 명시적 action에만 허용하도록 교체하고, 무인자 호출이 거부되는지와 각 action의 허용 여부를 비재부팅 방식으로 검증하는 것이다. 이 운영 변경은 별도 승인 후 수행한다.
+
+
+### DRY-RUN 유효성 및 운영 위험 추가 점검 (2026-12-14)
+
+- 최신 `diagd/src/main.c`는 `DIAGD_DRY_RUN`을 읽지 않으며 `DIAGD_ENABLE_REAL_REBOOT` 매크로도 참조하지 않는다. 따라서 이 두 설정을 daemon의 실제 reboot 차단 장치로 간주할 수 없다.
+- 운영 systemd effective Environment에는 `DIAGD_DRY_RUN`이 없음을 값 자체를 출력하지 않고 존재 여부만 확인했다. drop-in의 빈 `Environment=` 재설정도 확인했다.
+- 운영 helper에는 실제 `reboot` syscall 심볼이 존재한다. 따라서 운영 helper는 DRY-RUN 전용 바이너리가 아니다.
+- 현재 daemon의 action 인자 호출은 sudoers에 의해 거부되는 것으로 확인됐지만, sudoers는 인자 없는 helper 호출을 허용하고 helper는 인자 생략 시 `reboot` action을 기본 선택한다. 이 경로는 실제 reboot 코드가 포함된 helper와 결합되므로 잠재적 위험 경로다.
+- 무인자 helper 및 reboot action은 절대로 시험 실행하지 않았다. 운영 daemon/service/helper/sudoers 설정을 변경하거나 재시작하지 않았다.
+- 후속 수정은 (1) sudoers를 명시적 action 두 개로만 제한하고 무인자 호출을 거부, (2) dry-run을 환경변수에 의존하지 않는 명시적 fail-closed 설계로 정리, (3) 운영 helper 빌드 모드와 systemd effective 설정을 문서화, (4) 비재부팅 검증 경로에서 권한·응답을 재시험하는 순서로 진행해야 한다.
