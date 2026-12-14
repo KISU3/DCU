@@ -712,7 +712,8 @@ Ubuntu 별도 작업 clone에서 다음을 확인했다.
 
 ### resetreason 구현·운영 배포 확인 (2026-12-13)
 
-- 실제 코드 경로: diagd main은 시작 시 resetreason 파일을 한 번 읽는다. 파일 부재 시 메모리 값 0으로 두고, 파일을 생성·삭제·덮어쓰기하지 않는다. 읽기 시 root 소유 regular file, 비쓰기 가능 권한, 정확히 2바이트인 0/LF 또는 1/LF 형식을 확인한다.
+- resetreason은 diagd 시작 시 한 번 읽어 메모리 상태에 적재한 뒤 파일을 삭제하는 일회성 소비 값이다. 파일 부재 시 메모리 기본값은 0이다. 유효한 파일은 root 소유 regular file, 비쓰기 가능 권한, 정확히 2바이트인 0/LF 또는 1/LF 형식을 확인한 뒤 메모리에 적재하고 unlink한다. 잘못된 파일은 기본값 0으로 처리하고 진단을 위해 자동 삭제하지 않는다.
+- 구현 상태: 현재 main은 읽기와 메모리 적재까지만 수행하며 unlink는 아직 구현하지 않았다. 이 요구사항은 후속 소스 변경 및 런타임 검증 대상이다.
 - helper는 real-reboot compile branch에서만 resetreason writer를 포함한다. DRY-RUN helper에는 writer와 reboot 심볼이 포함되지 않는다.
 - resetreason 디렉터리는 root:root mode 0755로 설치한다. resetreason 파일은 실제 reboot branch가 실행될 때 root 소유 mode 0644로 원자 생성한다. 디렉터리 생성은 파일 생성/초기화를 의미하지 않는다.
 - 운영 설치는 helper binary, launchd, diagd를 수행했다. 기존 launchd/diagd 바이너리는 별도 root-only backup 디렉터리에 보존했다. helper는 기존 설치본이 없어 backup 대상이 아니었다.
