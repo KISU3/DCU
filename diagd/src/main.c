@@ -60,11 +60,15 @@ static int load_reset_reason(void)
     if (n == 2 && value[0] == '1' && value[1] == '\n') {
         reset_reason = 1;
         fputs("diagd: resetreason loaded: 1\n", stderr);
+        if (unlink(RESET_REASON_FILE) < 0)
+            perror("diagd: cannot consume resetreason");
         return 0;
     }
     if (n == 2 && value[0] == '0' && value[1] == '\n') {
         reset_reason = 0;
         fputs("diagd: resetreason loaded: 0\n", stderr);
+        if (unlink(RESET_REASON_FILE) < 0)
+            perror("diagd: cannot consume resetreason");
         return 0;
     }
     fputs("diagd: malformed resetreason content; using 0\n", stderr);
@@ -195,7 +199,8 @@ static bool allowed_peer(const struct sockaddr_in *peer, const char *allow)
 
 static bool valid_hello(const char *line)
 {
-    return strcmp(line, "DCU1 HELLO") == 0;
+    return strcmp(line, "DCU1 HELLO") == 0 ||
+           strcmp(line, "DCU1 HELLO GET_RESET_REASON") == 0;
 }
 
 static int parse_port(const char *text, unsigned short *port)
@@ -335,6 +340,9 @@ static int process_client(int client_fd, const struct sockaddr_in *peer,
         return -1;
     }
 
+    bool query_reset_reason = strcmp(hello, "DCU1 HELLO GET_RESET_REASON") == 0;
+    const char *helper_action = query_reset_reason ? "get_reset_reason" : "reboot";
+
     int input_pipe[2] = {-1, -1};
     int output_pipe[2] = {-1, -1};
     if (pipe2(input_pipe, O_CLOEXEC) < 0 ||
@@ -366,7 +374,8 @@ static int process_client(int client_fd, const struct sockaddr_in *peer,
         close(input_pipe[1]);
         close(output_pipe[0]);
         close(output_pipe[1]);
-        execl("/usr/bin/sudo", "sudo", "-n", HELPER_PATH, (char *)NULL);
+        execl("/usr/bin/sudo", "sudo", "-n", HELPER_PATH,
+              helper_action, (char *)NULL);
         _exit(127);
     }
 
@@ -419,15 +428,23 @@ static int process_client(int client_fd, const struct sockaddr_in *peer,
     }
 
     if (!WIFEXITED(child_status) || WEXITSTATUS(child_status) != 0 ||
-        (strcmp(result, "DRY-RUN") != 0 &&
-         strcmp(result, "REBOOTING") != 0)) {
+        (query_reset_reason
+             ? strcmp(result, "AUTH-OK") != 0
+             : (strcmp(result, "DRY-RUN") != 0 &&
+                strcmp(result, "REBOOTING") != 0))) {
         (void)send_all(client_fd, "AUTH-FAILED\n", 12);
         fputs("diagd: helper rejected request or exited unsuccessfully\n",
               stderr);
         return -1;
     }
 
-    if (send_all(client_fd, result, strlen(result)) == 0 &&
+    char response[MAX_LINE];
+    const char *client_result = result;
+    if (query_reset_reason) {
+        (void)snprintf(response, sizeof(response), "RESET_REASON %d", reset_reason);
+        client_result = response;
+    }
+    if (send_all(client_fd, client_result, strlen(client_result)) == 0 &&
         send_all(client_fd, "\n", 1) == 0) {
         rc = 0;
         fputs("diagd: authenticated request processed\n", stderr);
@@ -446,6 +463,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--self-test")) {
         unsigned short parsed_port = 0;
         bool ok = valid_hello("DCU1 HELLO") &&
+                  valid_hello("DCU1 HELLO GET_RESET_REASON") &&
                   !valid_hello("DCU1 HELLO extra") &&
                   parse_port("1", &parsed_port) == 0 && parsed_port == 1 &&
                   parse_port("65535", &parsed_port) == 0 &&
