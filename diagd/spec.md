@@ -36,6 +36,8 @@ diagd는 launchd의 프로세스 감시 기능을 대체하지 않는다. 인증
 - helper의 HMAC-SHA-256 인증, challenge 만료, constant-time MAC 비교, nonce replay 방지
 - helper의 실제 reboot syscall은 별도 CMake 옵션으로 컴파일 제어되며 기본값은 OFF
 
+> **문서 적용 범위:** 아래 4~16절은 초기 제안 및 과거 구현 단계의 설계·검증 이력이다. 이 구간의 ASCII 단일 바이트 프로토콜, IP-only 인증, diagd 직접 reboot syscall, DIAGD_DRY_RUN 설명 및 이전 권한 모델은 현재 main의 동작 규격이 아니다. 현재 구현 기준은 23절이며, 과거 이력은 변경 경과를 보존하기 위해 남겨 둔다.
+
 ## 4. 목표 아키텍처 초안
 
 초기 구성은 다음과 같다.
