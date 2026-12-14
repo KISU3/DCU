@@ -2,13 +2,14 @@
 
 > 문서 기준: launchd/src/main.c 및 launchd/CMakeLists.txt
 > 상태: 정적 등록 앱만 중복 감지 대상으로 관리하며 접근 불가 프로세스는 후보에서 제외
-> 마지막 업데이트: 2026-12-13
+> 현재 기준: main 브랜치의 launchd/src/main.c, launchd/CMakeLists.txt, systemd/dcu-launchd.service 대조
+> 마지막 업데이트: 2026-12-14
 
 ## 1. 목적과 범위
 
 launchd는 Linux에서 코드에 등록된 애플리케이션 프로세스를 시작하고 생명주기를 관리하는 상주 데몬이다. 관리 범위는 자체 레지스트리에 등록된 애플리케이션으로 한정한다. 시스템 전체의 임의 프로세스를 검색하거나 관리하지 않으며 Ubuntu의 서비스 관리자인 systemd를 대체하지 않는다.
 
-현재 기본 레지스트리는 비어 있다. 실제 관리 대상은 src/main.c의 app_registry에 정적으로 등록해야 한다.
+현재 src/main.c의 app_registry에는 diagd가 정적으로 등록되어 있다. 따라서 기본 관리 대상은 diagd이며, 추가 애플리케이션은 레지스트리에 명시적으로 등록해야 한다.
 
 ## 2. 책임 경계
 
@@ -16,7 +17,7 @@ launchd는 Linux에서 코드에 등록된 애플리케이션 프로세스를 �
 
 목표 운영 구조에서 systemd는 launchd 데몬 자체의 시작과 생명주기를 관리한다. 부팅 시 데몬을 시작하고 실행 상태 및 비정상 종료를 감독한다. 개별 애플리케이션의 실행 여부 확인과 재실행은 launchd의 책임이다.
 
-현재 저장소에는 systemd 유닛 파일이나 설치·활성화 절차가 포함되어 있지 않다.
+저장소에는 systemd/dcu-launchd.service 유닛 파일이 포함되어 있다. 이 유닛은 launchd를 dcu-diagd 비특권 계정으로 실행하고, Restart=on-failure 및 네트워크 준비 이후 시작 조건을 설정한다. 저장소의 유닛 파일 존재는 실제 Ubuntu 호스트에서 해당 유닛이 설치·활성화되어 있다는 증거와는 구분한다. 운영 호스트의 effective unit은 drop-in 설정 등에 따라 저장소 파일과 달라질 수 있다.
 
 ### launchd
 
@@ -34,8 +35,7 @@ launchd는 Linux에서 코드에 등록된 애플리케이션 프로세스를 �
     Ubuntu
     └── systemd
         └── launchd
-            ├── registered child A
-            └── registered child B
+            └── diagd (현재 정적 레지스트리 항목)
 
 현재 구현의 이벤트 흐름:
 
@@ -195,14 +195,14 @@ launchd/CMakeLists.txt 기준:
 | 기본 관리 대상 | diagd | launchd와 동일 디렉터리의 실행 파일 |
 | IPC | 미구현 | 초기 범위 제외 |
 | GUI | 미구현 | GUI 없는 데몬 |
-| systemd 유닛 | 미구현 | 부팅 자동 시작을 위한 후속 작업 |
+| systemd 유닛 | systemd/dcu-launchd.service 존재 | 실제 호스트 설치·enable 상태는 별도 확인 |
 
 ## 11. 후속 구현 및 검증 항목
 
 1. **실행 실패 backoff:** 반복 실행 실패에 대한 재시도 간격 또는 상한을 결정한다.
 2. **시작 경합:** 자식의 즉시 종료, pidfd_open 실패, epoll 등록 실패 및 오류 파이프의 부분 응답을 검증한다.
 3. **권한 초기화:** 보조 그룹 처리, 권한 전환 순서 및 비특권 실행 조건을 검토한다.
-4. **systemd 연동:** 데몬 유닛, 부팅 자동 시작, 종료 동작 및 재시작 정책을 별도로 구현하고 검증한다.
+4. **systemd 배포 검증:** 저장소의 systemd/dcu-launchd.service 설치·enable 절차와 운영 호스트의 effective unit/drop-in, 부팅 자동 시작 및 재시작 동작을 검증한다.
 5. **운영 로그:** 자식 stdout/stderr 경로, 데몬 로그 수집 및 로그 보존 방식을 결정한다.
 6. **통합 테스트:** 정상 실행, 비정상 종료, 자동 재시작, 다중 등록, 동일 앱 중복 감지, 전체 종료, 다음 감시 주기 재실행, 무관한 프로세스 보호, 프로세스 검색 권한 오류, SIGTERM/SIGINT 종료 및 유예 시간 초과를 검증한다.
 
@@ -231,3 +231,15 @@ launchd/CMakeLists.txt 기준:
 - 안전 조건: 종료 신호는 등록 앱과 identity가 일치하고 pidfd로 대상 PID의 생존을 재확인한 프로세스에만 보낸다. 미등록 앱이나 식별이 불확실한 PID에는 신호를 보내지 않는다.
 
 이 정책은 시스템 전체 프로세스 검색 경고를 없애기 위해 권한을 높이는 대신, 중복 감지 범위를 애플리케이션 레지스트리로 제한하는 설계다. 실제 소스 동작 변경 및 빌드·런타임 검증은 별도 구현 작업이며, 이 문서 반영만으로 코드가 변경된 것은 아니다.
+
+
+## 14. main 기준 레지스트리 및 systemd 연동 정정 (2026-12-14)
+
+이 절은 앞선 문서의 초기 상태 설명을 대체하며, main 브랜치의 실제 파일을 기준으로 한다.
+
+- launchd/src/main.c의 app_registry에는 diagd_config가 등록되어 있다. 현재 등록 앱은 diagd 하나다.
+- launchd는 이 등록 항목을 시작하고 자식 PID/pidfd를 추적하며 100ms 감시 루프에서 실행 파일 identity와 중복 실행 상태를 관리한다.
+- 저장소에는 systemd/dcu-launchd.service가 존재한다. ExecStart는 설치 경로의 launchd 실행 파일을 실행하며, 서비스 계정·환경변수·sandbox 및 capability 제한을 선언한다.
+- 저장소 unit의 기본 환경은 loopback bind/allow-list, TCP 47000, DIAGD_DRY_RUN=1이다. NoNewPrivileges=true, 빈 CapabilityBoundingSet 등도 선언되어 있다.
+- 위 내용은 저장소에 커밋된 기본 unit의 정의다. 실제 운영 환경에서 drop-in 또는 별도 설정이 적용되면 effective 설정은 달라질 수 있으므로 systemctl cat과 systemctl show로 확인해야 한다.
+- 따라서 systemd 유닛의 저장소 존재 여부와 운영 호스트의 설치·활성화·현재 적용 상태를 서로 다른 검증 항목으로 취급한다.
