@@ -987,3 +987,5 @@ ss -ltn
 - main 브랜치의 `diagd/tools/diagd-get-resetreason.bat`를 Windows 작업공간에 가져와 실제 대화형 BAT로 실행했다. DCU1 challenge-response 인증 조회가 성공해 `RESET_REASON 1`을 반환했고 BAT 종료 코드 0을 확인했다.
 - 이 요청은 읽기 전용 `get_reset_reason` action이다. reboot action은 호출하지 않았으며 실제 재부팅, 서비스 재시작, 운영 파일 변경은 수행하지 않았다.
 - 운영 systemd drop-in이 저장소 기본 loopback 설정과 다른 bind/allow-list 및 권한 설정을 적용 중인 점을 확인했다. 이번 작업에서는 해당 운영 설정을 변경하지 않았다. 운영 정책 변경은 별도 검토 대상으로 남긴다.
+
+- 추가 읽기 전용 확인에서 설치된 root 소유 helper에 reboot 심볼이 존재하고 `dcu-reboot.service`가 loaded/inactive임을 확인했다. 서비스 계정의 sudo 정책에도 reboot helper 및 reboot unit 시작 권한이 포함되어 있었다. 실제 reboot 경로는 호출하지 않았으므로 운영 환경은 실제 재부팅 가능한 구성으로 취급한다.
