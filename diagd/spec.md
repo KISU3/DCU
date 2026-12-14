@@ -529,6 +529,16 @@ DRY-RUN helper는 resetreason 파일을 쓰지 않는다. helper의 실제 reboo
 - 설치 과정에서 resetreason 파일 자체를 만들거나 초기화하지 않는다.
 - 파일은 실제 reboot 경로에서 helper가 root:root mode 0644로 원자 생성한다.
 
+### 진단 인터페이스를 통한 메모리 값 조회
+
+- diagd는 시작 시 파일에서 소비한 `reset_reason` 값을 프로세스 메모리에 보관하고, 인증된 진단 요청으로 현재 값을 조회할 수 있어야 한다.
+- 진단 명령은 reboot 요청과 구분되는 명시적 읽기 전용 명령 `GET_RESET_REASON`으로 정의한다.
+- 응답은 `RESET_REASON 0\n` 또는 `RESET_REASON 1\n` 형식으로 반환한다. 값은 해당 diagd 프로세스가 시작할 때 적재한 메모리 값이다.
+- 조회는 메모리 값만 읽으며 resetreason 파일을 다시 읽거나 생성·수정하지 않는다. 조회 후 메모리 값을 초기화하거나 삭제하지도 않는다. 따라서 같은 실행 세션에서 여러 번 조회해도 같은 값이 반환된다.
+- 진단 요청도 reboot 요청과 동일한 DCU1 인증 및 클라이언트 allow-list 보호를 적용한다. 인증되지 않은 연결에 resetreason 값이나 진단 응답을 노출하지 않는다.
+- 프로토콜 인증 범위에 진단 action을 추가하고, helper가 action별 인증을 검증한 뒤 diagd가 해당 진단 요청에 대해서만 메모리 값을 응답하도록 확장한다. 진단 action은 reboot syscall 경로에 진입할 수 없어야 한다.
+- 현재 main은 `DCU1 HELLO`를 reboot helper에 전달하는 경로만 구현하며 진단 명령과 resetreason 응답은 아직 구현되어 있지 않다. 이 절은 구현 요구사항이며, 프로토콜·helper 변경 및 인증된 조회 테스트가 필요하다.
+
 ### 구현 상태 및 검증 경계
 
 - **요구사항:** diagd 시작 시 유효한 파일을 읽어 메모리에 적재한 뒤 파일을 삭제하는 일회성 소비 방식으로 변경한다.
