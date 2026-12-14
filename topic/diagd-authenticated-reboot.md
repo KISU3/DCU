@@ -1,4 +1,4 @@
-> **LEGACY / SUPERSEDED:** This document describes the earlier `DCU-REBOOT-V1` protocol and its user-owned key/systemd-unit deployment path. The current implementation is `DCU1` HMAC challenge-response with a root-only helper. Do not use the legacy protocol or deploy the legacy unit/sudoers files. See `diagd/spec.md` sections 17–21 and `topic/launchd-diagd.md` for the current baseline.
+> **LEGACY / SUPERSEDED:** This document describes the obsolete DCU-REBOOT-V1 protocol and its earlier user-owned key/systemd-unit deployment model. It is retained only as historical reference. Do not use its protocol, commands, key handling, service unit, or sudoers instructions. The current source-of-truth is diagd/spec.md section 23, together with the current implementation in diagd/src/main.c and diagd/src/reboot_helper.c.
 
 # diagd authenticated reboot architecture
 
