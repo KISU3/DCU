@@ -613,3 +613,5 @@ diagd/CMakeLists.txt에는 이름이 비슷하지만 서로 다른 두 옵션이
 - main의 `diagd/tools/diagd-get-resetreason.bat`를 Windows에서 실제 실행했다. 운영 diagd와 helper를 거친 DCU1 HMAC challenge-response 조회가 성공했고 응답은 `RESET_REASON 1`, BAT 종료 코드는 0이었다.
 - 조회는 `get_reset_reason` action만 사용했으며 reboot action을 보내지 않았다. 운영 서비스 재시작, 설정·파일 변경 및 실제 재부팅은 수행하지 않았다.
 - 운영 systemd drop-in이 저장소 unit의 loopback 기본값과 다른 bind/allow-list 및 capability 설정을 적용 중임을 확인했다. 현재 동작은 조회 성공으로 확인했지만, 운영 네트워크 노출·권한 범위의 적정성은 별도 보안 검토 대상으로 남긴다.
+
+- 추가 읽기 전용 확인: 설치된 root 소유 helper 바이너리에 reboot 심볼이 존재했고, `dcu-reboot.service`는 loaded/inactive 상태였다. 서비스 계정의 sudo 정책에는 reboot helper action 및 reboot systemd unit 시작 권한도 포함되어 있다. 실제 reboot action은 호출하지 않았다. 따라서 운영 환경은 단순 조회 전용이 아니라 승인된 경로로 실제 재부팅이 가능한 구성으로 취급해야 한다.
