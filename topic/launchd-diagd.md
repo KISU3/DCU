@@ -918,3 +918,13 @@ ss -ltn
 - helper는 인증·replay 검증 후 조회 action에 대해 `AUTH-OK`만 반환하고 종료한다. diagd가 시작 시 적재한 메모리 값을 `RESET_REASON 0/1`로 응답한다. 조회 helper 분기는 reboot syscall 코드보다 앞서 종료하므로 조회로 재부팅하지 않는다.
 - Windows 조회 클라이언트는 `diagd/tools/diagd-get-resetreason.bat`이며 기존 DPAPI CurrentUser credential을 재사용한다.
 - 현재 작업 브랜치 구현 초안이며 Ubuntu 빌드, 통합 인증 조회 및 Windows BAT 실행 검증은 아직 남아 있다. 운영 설치·서비스 변경·실제 reboot는 수행하지 않는다.
+
+
+## resetreason 조회 통합검증 보완 (2026-12-14)
+
+- Ubuntu 임시 복제본에서 최신 작업 브랜치를 빌드했고 `diagd --self-test`를 통과했다. 두 real-reboot 옵션은 OFF로 유지했다.
+- 격리 테스트에서 marker 없음은 기본값 0, 유효한 `1\n`/`0\n`은 메모리 적재 후 파일 삭제, 잘못된 내용은 기본값 0으로 처리하면서 파일 보존을 확인했다.
+- 통합 경로 검토 중 installer의 sudoers 규칙이 helper 인자 없는 호출만 허용해 새 action 인자와 불일치하는 문제를 발견했다. 규칙을 `reboot` 및 `get_reset_reason` 두 action으로만 한정해 수정했다.
+- 수정된 sudoers 규칙은 임시 파일에 대해 `visudo -cf` 통과했고 installer는 `bash -n` 통과했다. 이는 규칙 문법 검증이며 운영 계정의 실제 sudo 권한 검증은 아니다.
+- Windows query BAT의 embedded PowerShell 코드는 Windows PowerShell parser를 통과했다. BAT 실행 및 유효 DPAPI credential을 이용한 실제 요청은 수행하지 않았다.
+- 운영 설치, 서비스 재시작, 실제 reboot는 수행하지 않았다. 유효 HMAC helper 교환과 전체 diagd→sudo→helper→client 왕복은 추가 검증이 필요하다.
