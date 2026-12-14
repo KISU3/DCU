@@ -497,54 +497,40 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 
 ## 22. resetreason 일회성 소비 및 메모리 적재 정책 (2026-12-14)
 
-### 목적 및 값의 의미
+### 목적과 수명
 
-- resetreason은 직전 DCU 관리 reboot 요청의 원인을 다음 diagd 실행에 전달하기 위한 일회성 영속 상태 파일이다.
-- 현재 정의된 값은 `1`이며, helper가 인증을 완료하고 실제 reboot syscall을 수행하기 직전에 파일에 기록한다.
-- 파일 경로는 `/var/lib/dcu-resetreason/resetreason`이다. nonce replay 저장소와 분리한다.
+- resetreason 파일은 직전 DCU 관리 reboot 결과를 다음 diagd 프로세스 시작에 전달하기 위한 일회성 marker다.
+- diagd 프로세스는 시작 시 marker를 한 번 읽고, 유효한 값을 전역 메모리 reset_reason에 보관한다.
+- **파일은 시작 시 소비하고, 이후 해당 diagd 프로세스의 진단 응답은 메모리 값만 사용한다.** 파일을 조회 요청마다 다시 읽지 않는다.
+- 메모리 값의 수명은 해당 diagd 프로세스의 수명과 같다. diagd가 재시작되면 새 프로세스는 남아 있는 새 marker를 소비하거나, marker가 없으면 0으로 초기화한다.
 
-### diagd 시작 시 소비 동작
+### 시작 시 처리 순서
 
-1. diagd는 시작 초기화 단계에서 resetreason 파일을 한 번 읽는다.
-2. 파일이 없으면 메모리 `reset_reason=0`으로 초기화한다.
-3. 파일이 존재하면 root 소유 regular file, 비쓰기 가능 권한, 정확히 2바이트인 `0 + LF` 또는 `1 + LF` 형식인지 검사한다.
-4. 유효한 값을 읽으면 즉시 전역 메모리 상태 `reset_reason`에 적재한다.
-5. **메모리 적재가 성공한 뒤 파일을 삭제(unlink)한다.** 이후 해당 diagd 프로세스는 파일이 아니라 메모리의 값을 사용한다. 다음 diagd 시작 시에는 새로 기록된 파일이 없는 한 기본값 0이 된다.
-6. 파일이 없거나 읽기·메타데이터·형식 검증에 실패하면 메모리 기본값 0을 사용한다. 잘못된 파일은 원인 분석을 위해 자동 삭제하지 않고 경고를 기록한다.
-7. 파일 삭제가 실패하면 메모리 적재 값은 유지하되 오류를 기록한다. 파일이 남아 다음 시작 때 재소비될 수 있다는 점을 진단 대상으로 남긴다.
+1. main()은 네트워크 listener 초기화보다 먼저 load_reset_reason()을 호출한다.
+2. marker 경로는 /var/lib/dcu-resetreason/resetreason이다. 파일을 O_NOFOLLOW로 열고 root 소유 regular file, group/other 쓰기 금지, 정확히 2바이트인지 검사한다.
+3. 내용이 정확히 0 + LF 또는 1 + LF이면 해당 값을 메모리 reset_reason에 저장한다.
+4. 유효한 값을 메모리에 적재한 뒤 unlink()로 marker 파일을 삭제한다. 삭제 실패 시 메모리 값은 유지하고 오류를 기록한다.
+5. 파일이 없으면 reset_reason=0으로 초기화한다.
+6. 파일 열기·메타데이터·내용 검증에 실패하면 reset_reason=0으로 fail-closed 처리하고 오류를 기록한다. 잘못된 파일은 자동 삭제하지 않아 분석할 수 있게 보존한다.
 
-### reboot 요청 기록 순서
+### 이후 조회 규칙
 
-1. helper가 HMAC challenge-response, challenge 만료 및 nonce replay 검증을 완료한다.
-2. helper가 실제 reboot compile-time 경로에 진입하면 resetreason 디렉터리의 root 소유 및 권한을 확인한다.
-3. 같은 디렉터리에 안전한 임시 파일을 생성하고 root 소유 mode 0644로 `1 + LF`를 기록한다.
-4. 파일 fsync 후 atomic rename으로 resetreason 파일을 교체하고 디렉터리 fsync를 수행한다.
-5. 모든 기록·동기화 단계가 성공한 경우에만 reboot syscall을 호출한다. 실패하면 reboot를 취소한다.
+- 인증된 DCU1 HELLO GET_RESET_REASON 요청에 대해 diagd는 시작 시 적재한 메모리 값으로 RESET_REASON 0 또는 RESET_REASON 1을 응답한다.
+- 조회는 파일을 다시 열거나 읽거나 삭제하지 않는다. 메모리 값을 초기화하거나 변경하지도 않는다.
+- 따라서 같은 diagd 실행 세션에서는 반복 조회 결과가 동일하다. 새로운 reboot marker가 기록되더라도 현재 실행 중인 diagd의 메모리 값은 바뀌지 않으며, 다음 diagd 시작에서만 반영된다.
+- 진단 요청은 reboot action과 분리된 get_reset_reason HMAC action을 사용하고, DCU1 인증·nonce replay 방지·IP allow-list를 적용한다. 진단 action은 reboot syscall 경로에 진입하지 않는다.
 
-DRY-RUN helper는 resetreason 파일을 쓰지 않는다. helper의 실제 reboot 코드는 `DIAGD_HELPER_ENABLE_REAL_REBOOT` 옵션으로 opt-in하며 기본값은 OFF다.
+### reboot marker 기록
 
-### 권한 및 설치
+- 실제 reboot helper는 인증 및 replay 검증 후 실제 reboot syscall 직전에 marker 1 + LF를 안전한 임시 파일에 기록하고 fsync 및 atomic rename, 디렉터리 fsync를 수행한다.
+- marker 기록이 성공한 경우에만 실제 reboot syscall을 진행한다. DRY-RUN helper는 marker를 기록하지 않는다.
+- marker 값의 현재 정의는 1이며, marker가 없는 시작은 0으로 해석한다.
 
-- 설치 시 resetreason 디렉터리만 root:root mode 0755로 생성한다.
-- 설치 과정에서 resetreason 파일 자체를 만들거나 초기화하지 않는다.
-- 파일은 실제 reboot 경로에서 helper가 root:root mode 0644로 원자 생성한다.
+### 실패 경계 및 주의사항
 
-### 진단 인터페이스를 통한 메모리 값 조회
-
-- diagd는 시작 시 파일에서 소비한 `reset_reason` 값을 프로세스 메모리에 보관하고, 인증된 진단 요청으로 현재 값을 조회할 수 있어야 한다.
-- 진단 명령은 reboot 요청과 구분되는 명시적 읽기 전용 명령 `GET_RESET_REASON`으로 정의한다.
-- 응답은 `RESET_REASON 0\n` 또는 `RESET_REASON 1\n` 형식으로 반환한다. 값은 해당 diagd 프로세스가 시작할 때 적재한 메모리 값이다.
-- 조회는 메모리 값만 읽으며 resetreason 파일을 다시 읽거나 생성·수정하지 않는다. 조회 후 메모리 값을 초기화하거나 삭제하지도 않는다. 따라서 같은 실행 세션에서 여러 번 조회해도 같은 값이 반환된다.
-- 진단 요청도 reboot 요청과 동일한 DCU1 인증 및 클라이언트 allow-list 보호를 적용한다. 인증되지 않은 연결에 resetreason 값이나 진단 응답을 노출하지 않는다.
-- 프로토콜 인증 범위에 진단 action을 추가하고, helper가 action별 인증을 검증한 뒤 diagd가 해당 진단 요청에 대해서만 메모리 값을 응답하도록 확장한다. 진단 action은 reboot syscall 경로에 진입할 수 없어야 한다.
-- 현재 main은 `DCU1 HELLO`를 reboot helper에 전달하는 경로만 구현하며 진단 명령과 resetreason 응답은 아직 구현되어 있지 않다. 이 절은 구현 요구사항이며, 프로토콜·helper 변경 및 인증된 조회 테스트가 필요하다.
-
-### 구현 상태 및 검증 경계
-
-- **요구사항:** diagd 시작 시 유효한 파일을 읽어 메모리에 적재한 뒤 파일을 삭제하는 일회성 소비 방식으로 변경한다.
-- **현재 main 구현:** `load_reset_reason()`은 파일을 읽어 메모리에 적재하지만 파일을 삭제하지 않는다. 따라서 현재 소스는 새 요구사항을 아직 충족하지 않으며, 본 절은 목표 동작을 정의한다.
-- 이 문서 변경은 요구사항 기록만 수행한다. 소스 코드 수정, Ubuntu 배포 및 런타임 검증은 별도 작업이다.
-
+- 유효 marker의 unlink가 실패하면 현재 프로세스는 메모리 값을 정상 사용하지만 파일이 남는다. 이 경우 다음 diagd 시작에서 같은 marker가 다시 소비될 수 있으므로 로그의 unlink 오류는 운영 점검 대상이다.
+- 잘못된 marker는 기본값 0으로 처리하고 보존한다. 운영자가 원인을 확인하기 전에 자동으로 지우지 않는다.
+- 이 설계에서 마지막 resetreason만 기억한다는 의미는 각 diagd 실행 세션이 시작 시 발견한 유효 marker 하나만 메모리에 보관하며, 조회 과정에서 과거 파일 상태를 누적하거나 재조회하지 않는다는 것이다.
 ## 23. main 기준 현재 아키텍처 및 구현 기준 (2026-12-14)
 
 이 절은 과거 프로토콜 설명과 구현 이력 중 현재 main과 충돌하는 내용을 정리하는 기준이다. 현재 구현의 판단은 이 절과 실제 main 소스를 우선한다.
@@ -604,7 +590,7 @@ diagd/CMakeLists.txt에는 이름이 비슷하지만 서로 다른 두 옵션이
 
 ## 24. Resetreason consumption and authenticated query implementation
 
-- diagd startup loads a valid root-owned resetreason marker into process memory and then unlinks the marker. Missing or invalid markers retain the default value 0; invalid markers are preserved. If unlink fails, the loaded in-memory value is retained and an error is logged.
+- diagd startup calls load_reset_reason() before opening the listener. A valid root-owned marker containing exactly 0 + LF or 1 + LF is copied into process memory and then unlinked. A missing or invalid marker results in the default value 0; invalid markers are preserved. If unlink fails, the in-memory value is retained and an error is logged.
 - The client query frame is `DCU1 HELLO GET_RESET_REASON`. The helper receives the fixed `get_reset_reason` action and includes that action in the HMAC canonical payload. The reboot client continues to authenticate the `reboot` action.
 - After successful helper authentication and replay recording, the query action returns `AUTH-OK` to diagd and exits without entering the reboot compile-time branch. diagd then responds from its startup-captured memory value as `RESET_REASON 0\n` or `RESET_REASON 1\n`.
 - Query requests use the same IP allow-list, secret validation, challenge TTL, HMAC verification, and nonce replay store as reboot requests. Query does not reread, create, modify, or unlink the marker.
