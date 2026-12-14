@@ -957,3 +957,12 @@ ss -ltn
 - 이 테스트는 임시 secret·임시 바이너리·loopback listener를 사용했으며 실제 reboot 옵션을 비활성화했다. 운영 서비스, 기존 diagd 프로세스, 운영 secret 및 운영 파일은 변경하지 않았다.
 - Windows `diagd-get-resetreason.bat`의 embedded PowerShell parser 검증은 완료했으나, DPAPI CurrentUser credential을 사용한 Windows 실실행은 남아 있다. 실제 설치된 systemd 서비스 계정의 sudo helper 권한도 별도 확인이 필요하다.
 - 운영 설치·서비스 재시작·실제 reboot는 별도 승인 없이 수행하지 않는다. loopback 통합 테스트 성공만으로 운영 환경 전체가 검증됐다고 판정하지 않는다.
+
+
+## 2026-12-14 운영 reboot helper 활성화 상태
+
+- 운영 helper는 DIAGD_HELPER_ENABLE_REAL_REBOOT=ON으로 빌드해야 실제 Linux reboot syscall 경로가 포함된다. DIAGD_ENABLE_REAL_REBOOT은 diagd 소스에서 reboot syscall을 제어하지 않으므로 helper 활성화 옵션과 혼동하지 않는다.
+- helper는 인자 없는 실행을 거부한다. 허용 action은 reboot와 get_reset_reason 두 가지이며, sudoers도 해당 실행 파일과 action 조합만 허용한다.
+- diagd는 고정 helper 경로를 sudo -n으로 실행한다. 운영 systemd effective 설정은 NoNewPrivileges=no, CAP_SYS_BOOT/CAP_SETUID/CAP_SETGID bounding set이며 helper는 root로 실행된다. 실제 운영 값은 배포 시 systemctl show와 systemctl cat으로 확인한다.
+- resetreason marker를 diagd가 시작 시 읽은 뒤 unlink하려면 /var/lib/dcu-resetreason 디렉터리에 서비스 계정의 쓰기/삭제 권한이 필요하다. 현재 운영 설정은 root:dcu-diagd mode 0770이며, marker 파일 자체는 helper가 root 소유로 원자 생성하고 diagd는 root 소유 regular file만 읽는다.
+- 실제 reboot helper 활성화와 운영 설치는 완료했으나, 설치 후 실제 reboot를 요청하지는 않았다. Windows DPAPI를 통한 실제 인증 조회와 reboot 후 resetreason marker 생성/재소비는 별도 검증 항목이다.
