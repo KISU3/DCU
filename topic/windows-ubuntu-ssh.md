@@ -273,3 +273,14 @@ ssh -i "<SSH_PRIVATE_KEY_FILE>" -o IdentitiesOnly=yes -o BatchMode=yes -o Connec
 - DeskMCP의 Fully Unlocked 적용 이후 기존 SSH 키를 명시한 비대화형 공개키 인증 및 Ubuntu 원격 읽기 전용 명령의 성공 이력이 기록되어 있음을 확인했다.
 - 이 기록을 기준으로 이후 Windows → Ubuntu 접속에서도 과거 성공 경로를 우선 재사용한다. 별도 키 생성·교체나 agent 활성화를 선행 조건으로 두지 않는다.
 - 이번 기록 재확인 자체에서는 SSH 재접속, 코드 변경, 빌드·테스트, 서비스 변경 또는 재부팅을 추가 수행하지 않았다.
+
+
+## 2026-12-15 DeskMCP 재접속: 오래된 SSH 프로세스 정리 후 성공
+
+- 이전 재접속 실패 후 Windows에 남아 있던 SSH 클라이언트 프로세스를 조사했다. 열린 SSH 터미널 창은 별도로 표시되지 않았지만, 종료되지 않고 남아 있던 SSH 프로세스 5개를 확인했다.
+- 프로세스 명령행은 기존 검증 작업의 SSH 원격 명령들이었으며, 개인키 경로는 기록에서 비식별 처리했다. 사용자 요청에 따라 해당 오래된 SSH 클라이언트 프로세스 5개를 종료했고, 재확인 결과 SSH 프로세스가 0개임을 확인했다.
+- 이후 기존 Windows OpenSSH와 기존 Ed25519 키를 명시해 재접속했다. `IdentitiesOnly=yes`, `BatchMode=yes`, `ConnectTimeout=12`, `StrictHostKeyChecking=yes`를 유지했다.
+- 이번에는 Ubuntu SSH 배너(`OpenSSH_10.2p1 Ubuntu`) 수신, 키 교환, known_hosts의 기존 ED25519 호스트 키 일치, 기존 공개키 인증 성공을 모두 확인했다. 서버가 기존 공개키를 수락했고 `Authenticated ... using "publickey"` 응답을 반환했다.
+- 원격 셸이 열렸고 읽기 전용 명령에서 호스트 식별, 로그인 사용자, 커널 및 아키텍처 응답을 확인했다. 따라서 이번 DeskMCP → Windows OpenSSH → Ubuntu 접속은 성공이다.
+- 이전 배너 timeout의 원인이 오래된 SSH 프로세스였다고 단정하지 않는다. 프로세스 정리 후 재시도에서 성공했다는 시간적 연관만 확인됐다.
+- SSH 서버 설정, 방화벽, 키, known_hosts, 계정, 운영 서비스는 변경하지 않았다. 서비스 재시작 및 재부팅도 수행하지 않았다.
