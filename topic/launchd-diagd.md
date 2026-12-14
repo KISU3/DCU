@@ -937,3 +937,23 @@ ss -ltn
 - 잘못된 HMAC은 `AUTH-FAILED`로 거부됐다. 올바른 HMAC 조회 두 번은 모두 `RESET_REASON 1`을 반환했다. 첫 시작 때 marker가 메모리에 적재된 후 삭제됐고, 두 번째 조회도 같은 메모리 값을 반환했다.
 - helper replay store에 성공한 두 요청의 nonce 기록이 생성됐다. 테스트 daemon/listener와 임시 파일은 종료·삭제했다.
 - 운영 서비스는 계속 inactive, 기존 diagd 프로세스는 그대로 유지했다. 실제 Windows BAT 실행과 운영 서비스 계정의 sudo 권한 검증은 아직 남아 있다. 운영 설치·서비스 변경·재부팅은 수행하지 않았다.
+
+## 2026-12-14 resetreason 인증 조회 구현 및 검증 기준 갱신
+
+### 동작 기준
+
+- diagd 시작 시 resetreason marker를 한 번 읽고 유효한 `0\\n` 또는 `1\\n` 값을 메모리에 보관한다.
+- 유효 marker는 메모리 적재 후 파일에서 소비한다. 파일이 없으면 기본값 0을 사용한다. 형식·메타데이터·읽기가 유효하지 않으면 기본값 0으로 처리하고 잘못된 파일은 보존하며 경고를 남긴다. unlink 실패 시 메모리 값은 유지하고 오류를 기록한다.
+- 인증된 조회 요청은 `DCU1 HELLO GET_RESET_REASON`이며 응답은 `RESET_REASON 0\\n` 또는 `RESET_REASON 1\\n`이다.
+- 조회 action은 `get_reset_reason`을 HMAC canonical payload에 포함해 reboot action `reboot`과 분리한다. DCU1 인증, nonce/replay 보호 및 클라이언트 IP allow-list를 동일하게 적용한다.
+- 조회 helper는 인증·replay 검증 후 `AUTH-OK`를 반환하고 종료한다. diagd는 시작 시 적재한 메모리 값만 응답하며 파일 재조회·변경이나 reboot syscall을 수행하지 않는다.
+- 실제 reboot helper는 인증된 reboot action에 대해서만 reboot 직전 marker를 원자적으로 기록·동기화한 뒤 reboot syscall 경로로 진행한다. Dry-run 빌드에서는 marker 기록도 하지 않는다.
+
+### 검증 이력 및 범위
+
+- Ubuntu 임시 복제본에서 diagd/helper 빌드와 `diagd --self-test`를 통과했다. resetreason loader의 missing/valid/invalid 케이스를 별도로 확인했다.
+- installer는 `bash -n`, 임시 sudoers 규칙은 `visudo -cf` 검증을 통과했다. 이는 문법 검증이며 운영 서비스 계정의 effective 권한 검증을 의미하지 않는다.
+- 전체 loopback 통합 테스트에서 실제 TCP DCU1 challenge/HMAC 왕복을 수행했다. 잘못된 HMAC은 `AUTH-FAILED`, 유효 조회 두 번은 각각 `RESET_REASON 1`을 반환했다. marker가 daemon 시작 시 소비되고 반복 조회는 메모리 값을 유지하는 점과 replay nonce 기록을 확인했다.
+- 이 테스트는 임시 secret·임시 바이너리·loopback listener를 사용했으며 실제 reboot 옵션을 비활성화했다. 운영 서비스, 기존 diagd 프로세스, 운영 secret 및 운영 파일은 변경하지 않았다.
+- Windows `diagd-get-resetreason.bat`의 embedded PowerShell parser 검증은 완료했으나, DPAPI CurrentUser credential을 사용한 Windows 실실행은 남아 있다. 실제 설치된 systemd 서비스 계정의 sudo helper 권한도 별도 확인이 필요하다.
+- 운영 설치·서비스 재시작·실제 reboot는 별도 승인 없이 수행하지 않는다. loopback 통합 테스트 성공만으로 운영 환경 전체가 검증됐다고 판정하지 않는다.
