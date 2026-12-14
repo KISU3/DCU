@@ -410,8 +410,15 @@ static int write_reset_reason(void)
 
 #endif
 
-int main(void)
+int main(int argc, char **argv)
 {
+    const char *action = (argc == 2 && strcmp(argv[1], "get_reset_reason") == 0)
+                             ? "get_reset_reason" : "reboot";
+    if (argc > 2 || (argc == 2 && strcmp(argv[1], "reboot") != 0 &&
+                     strcmp(argv[1], "get_reset_reason") != 0)) {
+        puts("AUTH-FAILED");
+        return 2;
+    }
     unsigned char secret[32] = {0};
     unsigned char nonce[32] = {0};
     unsigned char expected[EVP_MAX_MD_SIZE] = {0};
@@ -471,8 +478,8 @@ int main(void)
     }
 
     int payload_len = snprintf(payload, sizeof(payload),
-                               "DCU1\n%s\n%lld\n%s\nreboot\n",
-                               CLIENT_ID, (long long)issued, nonce_hex);
+                               "DCU1\n%s\n%lld\n%s\n%s\n",
+                               CLIENT_ID, (long long)issued, nonce_hex, action);
 
     time_t now = time(NULL);
     int valid = payload_len >= 0 &&
@@ -495,6 +502,12 @@ int main(void)
     if (!valid) {
         puts("AUTH-FAILED");
         return 2;
+    }
+
+if (strcmp(action, "get_reset_reason") == 0) {
+        puts("AUTH-OK");
+        fflush(stdout);
+        return 0;
     }
 
 #ifndef DCU_ENABLE_REAL_REBOOT

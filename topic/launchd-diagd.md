@@ -909,3 +909,51 @@ ss -ltn
 - 조회는 메모리만 읽는 읽기 전용 동작이며 파일 재조회·상태 변경·reboot 동작을 일으키지 않는다.
 - reboot와 동일한 DCU1 인증 및 allow-list를 적용하며, helper의 action 인증 범위에 진단 action을 추가한다. 진단 요청은 reboot 경로와 분리한다.
 - 현재 구현에는 진단 명령이 없으므로 소스·프로토콜 구현과 테스트가 남아 있다.
+
+
+## resetreason 인증 조회 구현 상태 (2026-12-14)
+
+- 시작 시 유효 marker를 메모리에 적재한 뒤 unlink한다. 잘못된 marker는 기본값 0으로 처리하고 파일은 보존한다. unlink 실패 시 메모리 값은 유지한다.
+- 진단 요청은 `DCU1 HELLO GET_RESET_REASON`이며 helper action `get_reset_reason`을 HMAC payload에 포함한다. reboot action `reboot`과 MAC domain이 분리된다.
+- helper는 인증·replay 검증 후 조회 action에 대해 `AUTH-OK`만 반환하고 종료한다. diagd가 시작 시 적재한 메모리 값을 `RESET_REASON 0/1`로 응답한다. 조회 helper 분기는 reboot syscall 코드보다 앞서 종료하므로 조회로 재부팅하지 않는다.
+- Windows 조회 클라이언트는 `diagd/tools/diagd-get-resetreason.bat`이며 기존 DPAPI CurrentUser credential을 재사용한다.
+- 현재 작업 브랜치 구현 초안이며 Ubuntu 빌드, 통합 인증 조회 및 Windows BAT 실행 검증은 아직 남아 있다. 운영 설치·서비스 변경·실제 reboot는 수행하지 않는다.
+
+
+## resetreason 조회 통합검증 보완 (2026-12-14)
+
+- Ubuntu 임시 복제본에서 최신 작업 브랜치를 빌드했고 `diagd --self-test`를 통과했다. 두 real-reboot 옵션은 OFF로 유지했다.
+- 격리 테스트에서 marker 없음은 기본값 0, 유효한 `1\n`/`0\n`은 메모리 적재 후 파일 삭제, 잘못된 내용은 기본값 0으로 처리하면서 파일 보존을 확인했다.
+- 통합 경로 검토 중 installer의 sudoers 규칙이 helper 인자 없는 호출만 허용해 새 action 인자와 불일치하는 문제를 발견했다. 규칙을 `reboot` 및 `get_reset_reason` 두 action으로만 한정해 수정했다.
+- 수정된 sudoers 규칙은 임시 파일에 대해 `visudo -cf` 통과했고 installer는 `bash -n` 통과했다. 이는 규칙 문법 검증이며 운영 계정의 실제 sudo 권한 검증은 아니다.
+- Windows query BAT의 embedded PowerShell 코드는 Windows PowerShell parser를 통과했다. BAT 실행 및 유효 DPAPI credential을 이용한 실제 요청은 수행하지 않았다.
+- 운영 설치, 서비스 재시작, 실제 reboot는 수행하지 않았다. 유효 HMAC helper 교환과 전체 diagd→sudo→helper→client 왕복은 추가 검증이 필요하다.
+
+
+## resetreason 전체 인증 왕복 검증 (2026-12-14)
+
+- Ubuntu에서 임시 디렉터리에 test secret(32-byte zero key), replay store, resetreason marker를 만들고 main/helper의 파일 경로와 helper 실행 경로만 테스트 경로로 치환해 별도 바이너리로 컴파일했다. 운영 파일·secret·서비스는 사용하지 않았다.
+- diagd를 loopback `127.0.0.1`에만 임시 실행하고 Python 테스트 클라이언트가 실제 DCU1 challenge/HMAC 프로토콜로 접속했다.
+- 잘못된 HMAC은 `AUTH-FAILED`로 거부됐다. 올바른 HMAC 조회 두 번은 모두 `RESET_REASON 1`을 반환했다. 첫 시작 때 marker가 메모리에 적재된 후 삭제됐고, 두 번째 조회도 같은 메모리 값을 반환했다.
+- helper replay store에 성공한 두 요청의 nonce 기록이 생성됐다. 테스트 daemon/listener와 임시 파일은 종료·삭제했다.
+- 운영 서비스는 계속 inactive, 기존 diagd 프로세스는 그대로 유지했다. 실제 Windows BAT 실행과 운영 서비스 계정의 sudo 권한 검증은 아직 남아 있다. 운영 설치·서비스 변경·재부팅은 수행하지 않았다.
+
+## 2026-12-14 resetreason 인증 조회 구현 및 검증 기준 갱신
+
+### 동작 기준
+
+- diagd 시작 시 resetreason marker를 한 번 읽고 유효한 `0\\n` 또는 `1\\n` 값을 메모리에 보관한다.
+- 유효 marker는 메모리 적재 후 파일에서 소비한다. 파일이 없으면 기본값 0을 사용한다. 형식·메타데이터·읽기가 유효하지 않으면 기본값 0으로 처리하고 잘못된 파일은 보존하며 경고를 남긴다. unlink 실패 시 메모리 값은 유지하고 오류를 기록한다.
+- 인증된 조회 요청은 `DCU1 HELLO GET_RESET_REASON`이며 응답은 `RESET_REASON 0\\n` 또는 `RESET_REASON 1\\n`이다.
+- 조회 action은 `get_reset_reason`을 HMAC canonical payload에 포함해 reboot action `reboot`과 분리한다. DCU1 인증, nonce/replay 보호 및 클라이언트 IP allow-list를 동일하게 적용한다.
+- 조회 helper는 인증·replay 검증 후 `AUTH-OK`를 반환하고 종료한다. diagd는 시작 시 적재한 메모리 값만 응답하며 파일 재조회·변경이나 reboot syscall을 수행하지 않는다.
+- 실제 reboot helper는 인증된 reboot action에 대해서만 reboot 직전 marker를 원자적으로 기록·동기화한 뒤 reboot syscall 경로로 진행한다. Dry-run 빌드에서는 marker 기록도 하지 않는다.
+
+### 검증 이력 및 범위
+
+- Ubuntu 임시 복제본에서 diagd/helper 빌드와 `diagd --self-test`를 통과했다. resetreason loader의 missing/valid/invalid 케이스를 별도로 확인했다.
+- installer는 `bash -n`, 임시 sudoers 규칙은 `visudo -cf` 검증을 통과했다. 이는 문법 검증이며 운영 서비스 계정의 effective 권한 검증을 의미하지 않는다.
+- 전체 loopback 통합 테스트에서 실제 TCP DCU1 challenge/HMAC 왕복을 수행했다. 잘못된 HMAC은 `AUTH-FAILED`, 유효 조회 두 번은 각각 `RESET_REASON 1`을 반환했다. marker가 daemon 시작 시 소비되고 반복 조회는 메모리 값을 유지하는 점과 replay nonce 기록을 확인했다.
+- 이 테스트는 임시 secret·임시 바이너리·loopback listener를 사용했으며 실제 reboot 옵션을 비활성화했다. 운영 서비스, 기존 diagd 프로세스, 운영 secret 및 운영 파일은 변경하지 않았다.
+- Windows `diagd-get-resetreason.bat`의 embedded PowerShell parser 검증은 완료했으나, DPAPI CurrentUser credential을 사용한 Windows 실실행은 남아 있다. 실제 설치된 systemd 서비스 계정의 sudo helper 권한도 별도 확인이 필요하다.
+- 운영 설치·서비스 재시작·실제 reboot는 별도 승인 없이 수행하지 않는다. loopback 통합 테스트 성공만으로 운영 환경 전체가 검증됐다고 판정하지 않는다.
