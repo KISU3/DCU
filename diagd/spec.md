@@ -495,45 +495,45 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 - Helper installation, sudoers modification, secret provisioning, production service replacement and actual reboot were not performed. The existing Ubuntu service remains outside this feature branch and must not be modified as part of build verification.
 
 
-## 22. resetreason 영속 상태 및 초기화 정책 (2026-12-13)
+## 22. resetreason 일회성 소비 및 메모리 적재 정책 (2026-12-14)
 
 ### 목적 및 값의 의미
 
-- resetreason은 diagd가 처리한 시스템 재부팅 요청의 원인을 나타내는 영속 상태 파일이다.
-- 현재 정의된 값은 1이며, reboot 요청을 helper가 인증한 뒤 실제 reboot syscall을 수행하기 직전에 기록한다.
-- 파일 경로는 /var/lib/dcu-resetreason/resetreason이다. replay nonce DB의 root-only 디렉터리와 분리해 diagd가 읽을 수 있도록 한다.
+- resetreason은 직전 DCU 관리 reboot 요청의 원인을 다음 diagd 실행에 전달하기 위한 일회성 영속 상태 파일이다.
+- 현재 정의된 값은 `1`이며, helper가 인증을 완료하고 실제 reboot syscall을 수행하기 직전에 파일에 기록한다.
+- 파일 경로는 `/var/lib/dcu-resetreason/resetreason`이다. nonce replay 저장소와 분리한다.
 
-### diagd 시작 동작
+### diagd 시작 시 소비 동작
 
-- diagd는 프로세스 시작 시 파일을 한 번 읽고 값을 메모리 reset_reason에 보관한다.
-- 유효한 파일 형식은 정확히 0 + LF 또는 1 + LF이다.
-- 파일이 없으면 메모리 기본값 0을 사용한다.
-- 파일이 존재하면 소유자(root), regular-file 여부, 비쓰기 가능 권한 및 정확한 파일 크기/내용을 검사한다.
-- 잘못된 형식, 심볼릭 링크, 메타데이터 오류 또는 읽기 오류는 경고를 남기고 메모리 기본값 0으로 처리한다.
-- **시작 시 resetreason 파일을 생성·삭제·초기화·덮어쓰기하지 않는다.** 기존 파일이 있으면 그대로 유지한다. 메모리에 읽은 값을 보관하고 파일은 변경하지 않는다.
+1. diagd는 시작 초기화 단계에서 resetreason 파일을 한 번 읽는다.
+2. 파일이 없으면 메모리 `reset_reason=0`으로 초기화한다.
+3. 파일이 존재하면 root 소유 regular file, 비쓰기 가능 권한, 정확히 2바이트인 `0 + LF` 또는 `1 + LF` 형식인지 검사한다.
+4. 유효한 값을 읽으면 즉시 전역 메모리 상태 `reset_reason`에 적재한다.
+5. **메모리 적재가 성공한 뒤 파일을 삭제(unlink)한다.** 이후 해당 diagd 프로세스는 파일이 아니라 메모리의 값을 사용한다. 다음 diagd 시작 시에는 새로 기록된 파일이 없는 한 기본값 0이 된다.
+6. 파일이 없거나 읽기·메타데이터·형식 검증에 실패하면 메모리 기본값 0을 사용한다. 잘못된 파일은 원인 분석을 위해 자동 삭제하지 않고 경고를 기록한다.
+7. 파일 삭제가 실패하면 메모리 적재 값은 유지하되 오류를 기록한다. 파일이 남아 다음 시작 때 재소비될 수 있다는 점을 진단 대상으로 남긴다.
 
 ### reboot 요청 기록 순서
 
-1. helper가 HMAC challenge-response, 만료 및 nonce replay 검증을 완료한다.
-2. helper가 실제 reboot compile-time 경로에 진입하면 /var/lib/dcu-resetreason 디렉터리의 root 소유 및 권한을 확인한다.
-3. 같은 디렉터리에 O_EXCL/O_NOFOLLOW 임시 파일을 생성하고 root 소유 mode 0644로 값 1 + LF를 기록한다.
+1. helper가 HMAC challenge-response, challenge 만료 및 nonce replay 검증을 완료한다.
+2. helper가 실제 reboot compile-time 경로에 진입하면 resetreason 디렉터리의 root 소유 및 권한을 확인한다.
+3. 같은 디렉터리에 안전한 임시 파일을 생성하고 root 소유 mode 0644로 `1 + LF`를 기록한다.
 4. 파일 fsync 후 atomic rename으로 resetreason 파일을 교체하고 디렉터리 fsync를 수행한다.
-5. 모든 기록/동기화 단계가 성공한 경우에만 reboot syscall을 호출한다. 실패하면 reboot를 취소한다.
+5. 모든 기록·동기화 단계가 성공한 경우에만 reboot syscall을 호출한다. 실패하면 reboot를 취소한다.
 
-DRY-RUN helper는 reboot compile-time 경로에 진입하지 않으므로 resetreason 파일을 쓰지 않는다. helper의 실제 reboot 코드는 CMake option DIAGD_HELPER_ENABLE_REAL_REBOOT으로 명시적으로 opt-in하며 기본값은 OFF다. 기본 helper는 reboot syscall 심볼을 포함하지 않는다.
+DRY-RUN helper는 resetreason 파일을 쓰지 않는다. helper의 실제 reboot 코드는 `DIAGD_HELPER_ENABLE_REAL_REBOOT` 옵션으로 opt-in하며 기본값은 OFF다.
 
 ### 권한 및 설치
 
-- 설치 시 /var/lib/dcu-resetreason 디렉터리만 root:root mode 0755로 생성한다.
+- 설치 시 resetreason 디렉터리만 root:root mode 0755로 생성한다.
 - 설치 과정에서 resetreason 파일 자체를 만들거나 초기화하지 않는다.
-- resetreason 값은 비밀이 아닌 상태 코드이며 실제 기록 시 root:root mode 0644로 생성한다.
+- 파일은 실제 reboot 경로에서 helper가 root:root mode 0644로 원자 생성한다.
 
-### 검증 경계
+### 구현 상태 및 검증 경계
 
-- diagd self-test, 기본 helper의 인증 실패 fail-closed, 기본 helper에서 reboot 심볼이 제외된 점 및 opt-in helper의 컴파일 성공을 확인한다.
-- 운영 배포 후 diagd 시작 로그에서 파일 부재 시 메모리 기본값 0 사용을 확인했다. resetreason 파일이 생성되지 않은 것도 확인했다.
-- DRY-RUN 설정을 유지했으므로 실제 reboot 요청에 따른 파일 기록 및 reboot syscall은 실행하지 않았다. 값 1을 가진 파일의 운영 startup 적재 경로는 아직 별도 테스트하지 않았다.
-
+- **요구사항:** diagd 시작 시 유효한 파일을 읽어 메모리에 적재한 뒤 파일을 삭제하는 일회성 소비 방식으로 변경한다.
+- **현재 main 구현:** `load_reset_reason()`은 파일을 읽어 메모리에 적재하지만 파일을 삭제하지 않는다. 따라서 현재 소스는 새 요구사항을 아직 충족하지 않으며, 본 절은 목표 동작을 정의한다.
+- 이 문서 변경은 요구사항 기록만 수행한다. 소스 코드 수정, Ubuntu 배포 및 런타임 검증은 별도 작업이다.
 
 ## 23. main 기준 현재 아키텍처 및 구현 기준 (2026-12-14)
 
