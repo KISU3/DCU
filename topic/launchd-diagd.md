@@ -928,3 +928,12 @@ ss -ltn
 - 수정된 sudoers 규칙은 임시 파일에 대해 `visudo -cf` 통과했고 installer는 `bash -n` 통과했다. 이는 규칙 문법 검증이며 운영 계정의 실제 sudo 권한 검증은 아니다.
 - Windows query BAT의 embedded PowerShell 코드는 Windows PowerShell parser를 통과했다. BAT 실행 및 유효 DPAPI credential을 이용한 실제 요청은 수행하지 않았다.
 - 운영 설치, 서비스 재시작, 실제 reboot는 수행하지 않았다. 유효 HMAC helper 교환과 전체 diagd→sudo→helper→client 왕복은 추가 검증이 필요하다.
+
+
+## resetreason 전체 인증 왕복 검증 (2026-12-14)
+
+- Ubuntu에서 임시 디렉터리에 test secret(32-byte zero key), replay store, resetreason marker를 만들고 main/helper의 파일 경로와 helper 실행 경로만 테스트 경로로 치환해 별도 바이너리로 컴파일했다. 운영 파일·secret·서비스는 사용하지 않았다.
+- diagd를 loopback `127.0.0.1`에만 임시 실행하고 Python 테스트 클라이언트가 실제 DCU1 challenge/HMAC 프로토콜로 접속했다.
+- 잘못된 HMAC은 `AUTH-FAILED`로 거부됐다. 올바른 HMAC 조회 두 번은 모두 `RESET_REASON 1`을 반환했다. 첫 시작 때 marker가 메모리에 적재된 후 삭제됐고, 두 번째 조회도 같은 메모리 값을 반환했다.
+- helper replay store에 성공한 두 요청의 nonce 기록이 생성됐다. 테스트 daemon/listener와 임시 파일은 종료·삭제했다.
+- 운영 서비스는 계속 inactive, 기존 diagd 프로세스는 그대로 유지했다. 실제 Windows BAT 실행과 운영 서비스 계정의 sudo 권한 검증은 아직 남아 있다. 운영 설치·서비스 변경·재부팅은 수행하지 않았다.
