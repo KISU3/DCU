@@ -997,3 +997,12 @@ ss -ltn
 - 같은 시점의 Windows ResetReason 조회는 `Invalid server challenge`로 HMAC 생성·전송 전에 종료됐다. 이는 2026-12-14의 관측 결과이며, 2026-12-15에 main 기준 Windows DPAPI 조회가 성공한 후속 결과로 대체됐다.
 - helper의 action 인자 검증은 이제 정확히 하나의 인자만 받고 `reboot` 또는 `get_reset_reason`만 허용한다. 인자가 없거나 추가·알 수 없는 인자가 있으면 `AUTH-FAILED`와 종료 코드 2로 실패한다.
 - 이 수정은 GitHub main 소스에 반영했다. Ubuntu 격리 빌드·무인자 거부 테스트의 재검증은 다음 검증 단계에서 수행하며, 운영 helper 설치·서비스 재시작·실제 reboot를 수행했다는 뜻은 아니다.
+
+
+## 2026-12-15 reboot helper fail-closed 수정 및 Ubuntu 빌드 검증
+
+- main의 helper가 인자 생략 시 `reboot`를 기본 action으로 선택하던 부분을 제거했다. 이제 정확히 하나의 인자만 받고 `reboot` 또는 `get_reset_reason`만 허용하며, 그 외 입력은 `AUTH-FAILED`와 종료 코드 2로 처리하도록 변경했다.
+- 변경 소스는 Ubuntu의 별도 detached worktree에 최신 main으로 동기화했다. 기존 `~/DCU` 작업 트리의 수정 파일과 미추적 산출물은 보존했다.
+- diagd 및 reboot helper CMake configure/build가 성공했고 `diagd --self-test`가 통과했다.
+- 실제 helper의 무인자·잘못된 인자 런타임 호출은 재부팅 위험을 피하기 위해 실행하지 않았다. 따라서 해당 거부 경로의 런타임 테스트는 미완료이며, 현재 확인은 소스 검토와 빌드 및 diagd self-test 범위다.
+- 운영 helper 설치, sudoers/systemd 설정 변경, 운영 서비스 재시작 및 실제 재부팅은 수행하지 않았다.
