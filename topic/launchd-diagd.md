@@ -957,3 +957,17 @@ ss -ltn
 - 이 테스트는 임시 secret·임시 바이너리·loopback listener를 사용했으며 실제 reboot 옵션을 비활성화했다. 운영 서비스, 기존 diagd 프로세스, 운영 secret 및 운영 파일은 변경하지 않았다.
 - Windows `diagd-get-resetreason.bat`의 embedded PowerShell parser 검증은 완료했으나, DPAPI CurrentUser credential을 사용한 Windows 실실행은 남아 있다. 실제 설치된 systemd 서비스 계정의 sudo helper 권한도 별도 확인이 필요하다.
 - 운영 설치·서비스 재시작·실제 reboot는 별도 승인 없이 수행하지 않는다. loopback 통합 테스트 성공만으로 운영 환경 전체가 검증됐다고 판정하지 않는다.
+
+
+## DeskMCP 최신 main 및 운영 경로 검증 (2026-12-14)
+
+- GitHub main 최신 커밋 `19d3e5d7328893e35a344268fa6e295977a4d9b2`를 Ubuntu의 별도 임시 clone으로 받아 검증했다. 기존 `~/DCU` 작업 트리와 기존 변경·미추적 파일은 수정하지 않았다.
+- diagd, reboot helper, launchd의 CMake 구성·빌드가 성공했다. real-reboot 옵션을 OFF로 둔 빌드에서 `diagd --self-test`가 통과했다. CMake 기본 구성에서도 helper 바이너리에 reboot 심볼이 없는 것을 확인했다. 실제 reboot 요청은 실행하지 않았다.
+- `bash -n`으로 installer와 secret setter 스크립트 문법을 확인했고, Windows에서 reboot/query BAT의 embedded PowerShell과 registration BAT의 UTF-16LE EncodedCommand를 PowerShell parser로 검사해 모두 통과했다. 등록 BAT와 reboot BAT의 실제 실행은 하지 않았다.
+- CTest에는 등록된 테스트가 없었다. 저장소의 Python protocol test는 파일 설명상 구형 DCU-REBOOT-V1 테스트이므로 현재 DCU1 자동 테스트로 계산하지 않았으며, Python 구문 검사만 수행했다.
+- 운영 Ubuntu에서 `dcu-launchd.service`가 active/enabled이고 launchd·diagd 프로세스 및 TCP 47000 listener가 존재함을 읽기 전용으로 확인했다. 운영 서비스·프로세스·설정은 변경하지 않았다.
+- 운영 unit의 effective drop-in에서 `NoNewPrivileges=no`, capability bounding set에 `CAP_SYS_BOOT/CAP_SETUID/CAP_SETGID`, 빈 AmbientCapabilities를 확인했다. launchd/diagd 프로세스의 effective capabilities는 비어 있었다.
+- 설치된 `/etc/sudoers.d/dcu-diagd`는 helper 인자 없는 호출만 허용한다. 최신 diagd는 helper에 `reboot` 또는 `get_reset_reason` 인자를 전달한다. 두 인자 호출은 서비스 계정 기준 허용되지 않고 인자 없는 호출만 허용되는 것을 확인했다. `visudo -c` 문법 검사는 통과했지만, 이는 필요한 action 권한이 올바르다는 뜻이 아니다.
+- Windows의 DPAPI credential 파일 존재 여부와 크기만 확인했으며 내용·복호화 secret은 읽거나 출력하지 않았다. Windows query BAT로 운영 listener에 읽기 전용 ResetReason 조회를 시도했으나 challenge 대신 `Invalid server challenge`가 반환됐다. sudoers 인자 불일치와 일치하는 실패 양상이다. HMAC 인증은 완료되지 않았고 reboot 경로에 진입하지 않았다.
+- 운영 sudoers, systemd drop-in, helper, secret, 서비스 및 listener는 변경하지 않았다. 실제 재부팅, 등록 BAT 실행, 서비스 재시작은 수행하지 않았다.
+- 후속 수정은 설치 스크립트가 helper의 `reboot`와 `get_reset_reason` action만 정확히 허용하도록 운영 sudoers를 동기화한 뒤, 서비스 계정의 두 action 권한과 Windows read-only query를 재검증하는 것이다. 운영 설정 변경·서비스 재시작은 별도 승인 후 진행한다.
