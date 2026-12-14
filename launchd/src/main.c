@@ -76,6 +76,7 @@ struct managed_app {
     int pidfd;
     bool running;
     bool recovery_pending;
+    unsigned int retry_ticks;
 };
 
 /* launchd and diagd are built into the same directory. */
@@ -524,15 +525,24 @@ static void monitor_apps(void)
             }
             close_matches(&matches);
             if (app->running) continue; /* Wait for child reaping before restart. */
+            if (app->retry_ticks > 0U) {
+                --app->retry_ticks;
+                continue;
+            }
             app->recovery_pending = false;
-            fprintf(stderr, "launchd: %s duplicate recovery; restarting this 100ms cycle\n",
+            fprintf(stderr, "launchd: %s duplicate recovery; restarting\n",
                     app->config->name);
             (void)start_app(app);
             continue;
         }
 
-        if (matches.count == 0U && !app->running && !shutting_down)
-            (void)start_app(app);
+        if (matches.count == 0U && !app->running && !shutting_down) {
+            if (app->retry_ticks > 0U) {
+                --app->retry_ticks;
+            } else {
+                (void)start_app(app);
+            }
+        }
         /* One existing instance, managed or external: do not create another. */
         close_matches(&matches);
     }
@@ -579,10 +589,15 @@ static int reap_pidfd(struct managed_app *app)
     app->pidfd = -1;
     app->pid = -1;
     app->running = false;
+    if (!shutting_down) {
+        app->retry_ticks = 10U;
+        fprintf(stderr, "launchd: %s exited; restart delayed by 1000ms\n",
+                app->config->name);
+    }
     return 0;
 }
 
-static int start_app(struct managed_app *app)
+static int start_app_once(struct managed_app *app)
 {
     int error_pipe[2];
     if (pipe2(error_pipe, O_CLOEXEC) < 0) {
@@ -656,6 +671,17 @@ static int start_app(struct managed_app *app)
     fprintf(stderr, "launchd: started %s (pid %ld)\n",
             app->config->name, (long)pid);
     return 0;
+}
+
+static int start_app(struct managed_app *app)
+{
+    int result = start_app_once(app);
+    if (result < 0) {
+        app->retry_ticks = 10U;
+        fprintf(stderr, "launchd: %s start failed; retry delayed by 1000ms\n",
+                app->config->name);
+    }
+    return result;
 }
 
 static void begin_shutdown(void)
