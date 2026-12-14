@@ -548,7 +548,7 @@ diagd는 launchd와 같은 디렉터리에 실행 파일을 생성한다. launch
 
 - diagd는 네트워크 연결과 프로토콜 중계만 담당하며 root secret을 직접 읽지 않는다.
 - helper는 root 소유 secret /etc/dcu/diagd.key 및 root 전용 replay 저장소를 사용한다.
-- diagd는 고정 helper 경로만 인수 없이 sudo -n으로 실행한다. 임의 셸 명령이나 클라이언트 제공 경로를 helper 실행에 사용하지 않는다.
+- diagd는 고정 helper 경로를 명시적 action 인자(`reboot` 또는 `get_reset_reason`)와 함께 sudo -n으로 실행한다. sudoers는 허용된 action 인자만 승인하며 임의 셸 명령이나 클라이언트 제공 경로를 helper 실행에 사용하지 않는다.
 - HMAC 인증은 전송 암호화가 아니다. TCP 통신 자체의 기밀성은 별도 네트워크 보호에 의존한다.
 - IP allow-list는 보조 접근 필터이며 HMAC 인증을 대체하지 않는다.
 - 저장소의 systemd/dcu-launchd.service는 기본값으로 loopback bind/allow-list, DIAGD_DRY_RUN=1, NoNewPrivileges=true, 빈 capability bounding set을 선언한다. 실제 운영 환경의 drop-in/effective 설정은 별도 확인 대상이다.
@@ -603,3 +603,13 @@ diagd/CMakeLists.txt에는 이름이 비슷하지만 서로 다른 두 옵션이
 - Full isolated Ubuntu loopback integration passed using a temporary 32-byte test secret, temporary replay store, temporary marker, and a separately compiled diagd/helper pair. Wrong HMAC returned `AUTH-FAILED`; two valid authenticated queries both returned `RESET_REASON 1`; the marker was consumed at daemon startup and the second query returned the same in-memory value. Replay records were written for the two valid requests.
 - The isolated daemon was stopped and its temporary files removed. Production service remained inactive and the pre-existing diagd process remained untouched. No production installation, service restart, or actual reboot was performed.
 - Still not verified: actual Windows BAT execution with a DPAPI-provisioned test credential, and effective sudo authorization under the installed production service account. The Linux round-trip used the existing non-interactive sudo policy with an isolated test binary/path.
+
+
+## 25. 2026-12-15 운영 resetreason 조회 검증
+
+- 운영 `dcu-launchd.service`의 상태가 active/running이며 실행 계정이 `dcu-diagd`임을 확인했다.
+- 설치된 서비스 계정의 effective sudo 정책에서 `/usr/libexec/dcu-diagd-reboot-helper get_reset_reason` 실행 권한을 확인했다. `visudo -c`도 통과했다.
+- Windows DPAPI CurrentUser 자격 증명 파일의 존재와 파일 메타데이터를 확인했으며, 자격 증명 원문은 열거나 출력하지 않았다.
+- main의 `diagd/tools/diagd-get-resetreason.bat`를 Windows에서 실제 실행했다. 운영 diagd와 helper를 거친 DCU1 HMAC challenge-response 조회가 성공했고 응답은 `RESET_REASON 1`, BAT 종료 코드는 0이었다.
+- 조회는 `get_reset_reason` action만 사용했으며 reboot action을 보내지 않았다. 운영 서비스 재시작, 설정·파일 변경 및 실제 재부팅은 수행하지 않았다.
+- 운영 systemd drop-in이 저장소 unit의 loopback 기본값과 다른 bind/allow-list 및 capability 설정을 적용 중임을 확인했다. 현재 동작은 조회 성공으로 확인했지만, 운영 네트워크 노출·권한 범위의 적정성은 별도 보안 검토 대상으로 남긴다.
