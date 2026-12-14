@@ -909,3 +909,12 @@ ss -ltn
 - 조회는 메모리만 읽는 읽기 전용 동작이며 파일 재조회·상태 변경·reboot 동작을 일으키지 않는다.
 - reboot와 동일한 DCU1 인증 및 allow-list를 적용하며, helper의 action 인증 범위에 진단 action을 추가한다. 진단 요청은 reboot 경로와 분리한다.
 - 현재 구현에는 진단 명령이 없으므로 소스·프로토콜 구현과 테스트가 남아 있다.
+
+
+## resetreason 인증 조회 구현 상태 (2026-12-14)
+
+- 시작 시 유효 marker를 메모리에 적재한 뒤 unlink한다. 잘못된 marker는 기본값 0으로 처리하고 파일은 보존한다. unlink 실패 시 메모리 값은 유지한다.
+- 진단 요청은 `DCU1 HELLO GET_RESET_REASON`이며 helper action `get_reset_reason`을 HMAC payload에 포함한다. reboot action `reboot`과 MAC domain이 분리된다.
+- helper는 인증·replay 검증 후 조회 action에 대해 `AUTH-OK`만 반환하고 종료한다. diagd가 시작 시 적재한 메모리 값을 `RESET_REASON 0/1`로 응답한다. 조회 helper 분기는 reboot syscall 코드보다 앞서 종료하므로 조회로 재부팅하지 않는다.
+- Windows 조회 클라이언트는 `diagd/tools/diagd-get-resetreason.bat`이며 기존 DPAPI CurrentUser credential을 재사용한다.
+- 현재 작업 브랜치 구현 초안이며 Ubuntu 빌드, 통합 인증 조회 및 Windows BAT 실행 검증은 아직 남아 있다. 운영 설치·서비스 변경·실제 reboot는 수행하지 않는다.
