@@ -989,3 +989,11 @@ ss -ltn
 - 운영 systemd drop-in이 저장소 기본 loopback 설정과 다른 bind/allow-list 및 권한 설정을 적용 중인 점을 확인했다. 이번 작업에서는 해당 운영 설정을 변경하지 않았다. 운영 정책 변경은 별도 검토 대상으로 남긴다.
 
 - 추가 읽기 전용 확인에서 설치된 root 소유 helper에 reboot 심볼이 존재하고 `dcu-reboot.service`가 loaded/inactive임을 확인했다. 서비스 계정의 sudo 정책에도 reboot helper 및 reboot unit 시작 권한이 포함되어 있었다. 실제 reboot 경로는 호출하지 않았으므로 운영 환경은 실제 재부팅 가능한 구성으로 취급한다.
+
+
+## 2026-12-14 운영 helper fail-closed 점검 기록 (후속 수정 반영)
+
+- 당시 운영 점검에서 설치 sudoers가 helper 무인자 실행을 허용하고, helper가 인자 생략 시 `reboot`를 기본 action으로 선택하는 위험 조합을 확인했다. 무인자 helper는 실행하지 않았다.
+- 같은 시점의 Windows ResetReason 조회는 `Invalid server challenge`로 HMAC 생성·전송 전에 종료됐다. 이는 2026-12-14의 관측 결과이며, 2026-12-15에 main 기준 Windows DPAPI 조회가 성공한 후속 결과로 대체됐다.
+- helper의 action 인자 검증은 이제 정확히 하나의 인자만 받고 `reboot` 또는 `get_reset_reason`만 허용한다. 인자가 없거나 추가·알 수 없는 인자가 있으면 `AUTH-FAILED`와 종료 코드 2로 실패한다.
+- 이 수정은 GitHub main 소스에 반영했다. Ubuntu 격리 빌드·무인자 거부 테스트의 재검증은 다음 검증 단계에서 수행하며, 운영 helper 설치·서비스 재시작·실제 reboot를 수행했다는 뜻은 아니다.
