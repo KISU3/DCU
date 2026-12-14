@@ -957,3 +957,13 @@ ss -ltn
 - 이 테스트는 임시 secret·임시 바이너리·loopback listener를 사용했으며 실제 reboot 옵션을 비활성화했다. 운영 서비스, 기존 diagd 프로세스, 운영 secret 및 운영 파일은 변경하지 않았다.
 - Windows `diagd-get-resetreason.bat`의 embedded PowerShell parser 검증은 완료했으나, DPAPI CurrentUser credential을 사용한 Windows 실실행은 남아 있다. 실제 설치된 systemd 서비스 계정의 sudo helper 권한도 별도 확인이 필요하다.
 - 운영 설치·서비스 재시작·실제 reboot는 별도 승인 없이 수행하지 않는다. loopback 통합 테스트 성공만으로 운영 환경 전체가 검증됐다고 판정하지 않는다.
+
+
+## launchd 앱별 재시작 backoff 구현 (2026-12-14)
+
+- 정적 등록 앱의 실행 시도가 실패하거나 launchd가 추적하는 자식 프로세스가 종료되면 해당 앱에 1000ms(100ms 감시 주기 10회)의 재시작 대기를 적용한다.
+- 대기 카운터는 `managed_app.retry_ticks`에 앱별로 보관한다. 다른 등록 앱의 감시·복구 주기는 지연시키지 않는다.
+- 일반 시작 경로와 중복 복구 후 재시작 경로 모두 대기 카운터를 확인한다. 실행 실패 시와 자식 회수 시 카운터를 설정해 100ms 단위 재시도 폭주를 방지한다.
+- 재시도 횟수 제한은 두지 않는다. 이는 launchd의 정적 앱 관리 범위 안에서 실행 실패/종료에 대한 재시도 빈도만 제한하며, systemd의 launchd 감독 정책과는 별개다.
+- 구현 파일: `launchd/src/main.c`; 설계 기준: `launchd/SPEC.md`.
+- 2026-12-14 기준 GitHub main 반영까지 완료. 현재 DeskMCP 정책에서 SSH 개인키 경로가 허용 작업공간 밖에 있고 과거 세션 이력용 upstream 도구도 연결되어 있지 않아, 이 변경의 Ubuntu 빌드·런타임 테스트는 아직 수행하지 못했다. 따라서 운영 검증 완료로 간주하지 않는다.
