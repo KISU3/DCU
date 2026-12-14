@@ -610,4 +610,8 @@ diagd/CMakeLists.txt에는 이름이 비슷하지만 서로 다른 두 옵션이
 - Query requests use the same IP allow-list, secret validation, challenge TTL, HMAC verification, and nonce replay store as reboot requests. Query does not reread, create, modify, or unlink the marker.
 - Windows client: `diagd/tools/diagd-get-resetreason.bat`. It uses the existing DPAPI CurrentUser credential and action-specific HMAC.
 - The daemon protocol self-test now includes acceptance of the query HELLO frame.
-- Verification pending: compile/build on Ubuntu, daemon self-test, helper fail-closed behavior, Windows PowerShell/BAT parser and end-to-end authenticated query. No production installation, service restart, or actual reboot is part of this change.
+- Ubuntu verification: CMake configure/build passed with both real-reboot options OFF; `diagd --self-test` passed; helper without a provisioned secret returned `AUTH-FAILED` with exit code 2; default helper has no reboot symbol.
+- Isolated resetreason tests passed for missing marker/default 0, valid `1\n` and `0\n` load-and-unlink, repeated in-memory value retention, and malformed marker preservation.
+- Windows PowerShell parser accepted the embedded query-client script. `visudo -cf` accepted the updated exact-action rule in a temporary test file. The installer itself passed `bash -n`.
+- Integration review found and fixed a sudoers mismatch: the installer now permits only the explicit `reboot` and `get_reset_reason` helper argument forms; it no longer permits argument-free helper invocation.
+- Not yet verified: authenticated helper HMAC exchange with a test credential, full daemon-to-helper socket exchange, actual Windows BAT execution, and effective sudo authorization under the installed service account. No production installation, service restart, or actual reboot is part of this change.
