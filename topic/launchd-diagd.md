@@ -991,3 +991,36 @@ ss -ltn
 - 현재 daemon의 action 인자 호출은 sudoers에 의해 거부되는 것으로 확인됐지만, sudoers는 인자 없는 helper 호출을 허용하고 helper는 인자 생략 시 `reboot` action을 기본 선택한다. 이 경로는 실제 reboot 코드가 포함된 helper와 결합되므로 잠재적 위험 경로다.
 - 무인자 helper 및 reboot action은 절대로 시험 실행하지 않았다. 운영 daemon/service/helper/sudoers 설정을 변경하거나 재시작하지 않았다.
 - 후속 수정은 (1) sudoers를 명시적 action 두 개로만 제한하고 무인자 호출을 거부, (2) dry-run을 환경변수에 의존하지 않는 명시적 fail-closed 설계로 정리, (3) 운영 helper 빌드 모드와 systemd effective 설정을 문서화, (4) 비재부팅 검증 경로에서 권한·응답을 재시험하는 순서로 진행해야 한다.
+
+
+## 2026-12-14 DeskMCP 검증 결과와 현재 운영 기준
+
+이 절은 앞선 resetreason 구현·loopback 테스트 이력을 보존하면서, 최신 `main` 및 실제 운영 환경을 DeskMCP로 확인한 결과를 현재 기준으로 정리한다. 과거 임시 환경의 통과 결과를 운영 환경 검증 완료로 해석하지 않는다.
+
+### 현재 확인된 코드 및 테스트 상태
+
+- GitHub `main` 기준 Ubuntu 임시 clone에서 diagd, reboot helper, launchd의 CMake configure/build와 `diagd --self-test`가 통과했다.
+- real-reboot 옵션을 끈 빌드와 기본 helper 빌드에서 reboot syscall 심볼이 없는 것을 확인했다. 반면 설치된 운영 helper에는 실제 reboot syscall 심볼이 있다.
+- installer 및 secret setter의 셸 문법 검사, Windows reboot/query/registration BAT의 embedded PowerShell parser 검사는 통과했다.
+- CTest 테스트 등록은 0개이며, 저장소 Python protocol 테스트는 구형 `DCU-REBOOT-V1` 대상이다. 현재 DCU1 자동화 테스트로 간주하지 않는다.
+- 과거 별도 loopback harness의 HMAC·replay·ResetReason 반복 조회 통과는 격리 환경 결과이며 운영 권한·Windows 실제 실행 검증과 구분한다.
+
+### 운영 환경에서 확인된 불일치 및 위험
+
+- 운영 `dcu-launchd.service`는 active/enabled이며 launchd·diagd 프로세스와 TCP 47000 listener가 관찰됐다.
+- 설치 sudoers는 reboot helper의 무인자 실행만 허용한다. 최신 diagd는 helper에 명시적 `reboot` 또는 `get_reset_reason` 인자를 전달하므로 현재 설치 규칙과 맞지 않는다.
+- 운영 helper는 실제 reboot syscall을 포함하며 helper 소스는 action 인자가 없으면 `reboot`를 기본 선택한다. 무인자 helper 호출은 실행하지 않았다.
+- 최신 diagd는 `DIAGD_DRY_RUN` 환경변수를 읽지 않는다. 운영 systemd effective Environment에도 해당 변수가 없어, 이를 실제 reboot 차단 수단으로 볼 수 없다.
+- Windows ResetReason query BAT는 운영 listener에서 유효 challenge를 받지 못해 `Invalid server challenge`로 종료했다. HMAC 생성·전송 전 단계의 실패이며 인증 성공이나 조회 성공으로 계산하지 않는다.
+- DPAPI credential은 Windows 프로세스 메모리에서만 복호화되었고 secret 내용은 출력·로그·네트워크로 노출되지 않았다.
+
+### 현재 안전 기준과 다음 작업
+
+1. 운영 reboot BAT와 helper를 실행하지 않는다. 무인자 helper는 특히 실행 금지다.
+2. helper action 인자가 없거나 알 수 없는 경우 즉시 실패하도록 구현해 기본 reboot action을 제거한다.
+3. sudoers는 helper의 명시적 `reboot`와 `get_reset_reason` action만 허용하고 무인자 호출은 거부하도록 한다.
+4. DRY-RUN은 환경변수 존재 여부에 기대지 말고, 컴파일·실행 경로에서 fail-closed로 보장하며 기본 빌드는 reboot syscall을 포함하지 않도록 한다.
+5. 격리 환경에서 helper action 파싱, sudoers 인자 일치, 무인자 거부, read-only query 및 Windows DPAPI 클라이언트를 검증한다.
+6. 운영 sudoers/systemd/helper 적용과 서비스 재시작은 변경 계획을 확인하고 별도 승인을 받은 뒤 수행한다.
+
+운영 설정·서비스·프로세스·secret은 이번 점검에서 변경하지 않았으며 실제 재부팅도 수행하지 않았다.
