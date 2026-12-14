@@ -1,19 +1,24 @@
 # diagd Specification
 
+> 문서 기준: main 브랜치의 diagd/src/main.c, diagd/src/reboot_helper.c, diagd/CMakeLists.txt, systemd/dcu-launchd.service
+> 현재 네트워크 규약: DCU1 line-framed HMAC-SHA-256 challenge-response
+> 과거 ASCII 0 단일 바이트 프로토콜 및 이전 인증 구현은 현재 기준이 아니다.
+> 마지막 기준 정리: 2026-12-14
+
 ## 1. 목적
 
-diagd는 DCU라는 소형 임베디드 Linux 시스템의 동작을 Ubuntu 환경에서 모사하기 위한 시스템 데몬이다. 외부 관리 장치(초기 개발·검증 클라이언트는 Windows PC)에서 Ethernet LAN을 통해 명령을 수신하고 명령에 대응하는 시스템 수준 동작을 수행한다. 초기 핵심 동작은 TCP 연결로 ASCII 문자 `0`을 수신하면 diagd 프로세스만 재시작하는 것이 아니라 Ubuntu 운영체제 전체를 재부팅하는 것이다. 이는 실제 DCU 임베디드 Linux 시스템의 시스템 리셋 동작을 모사하기 위한 것이다.
+diagd는 DCU라는 소형 임베디드 Linux 시스템의 동작을 Ubuntu 환경에서 모사하기 위한 시스템 데몬이다. 외부 관리 장치(초기 개발·검증 클라이언트는 Windows PC)에서 Ethernet LAN을 통해 명령을 수신하고 명령에 대응하는 시스템 수준 동작을 수행한다. 현재 핵심 동작은 TCP 연결에서 DCU1 challenge-response 인증을 완료한 관리 클라이언트의 reboot 요청을 처리하는 것이다. 인증과 replay 검증은 root 전용 helper가 수행하며, 실제 시스템 재부팅 syscall도 helper의 명시적 빌드 경로에서만 수행한다. diagd 자체가 reboot syscall을 직접 호출하지 않는다.
 
 diagd는 GUI 없이 동작하며 launchd의 관리 대상 프로세스로 실행된다. launchd는 diagd의 생명주기를 감독하고, diagd는 외부 통신과 명령 처리를 담당한다.
 
 ## 2. 책임 경계
 
-- **systemd:** Ubuntu 부팅 시 launchd를 시작하고 launchd 데몬의 생명주기를 관리한다. systemd 연동은 별도 후속 작업이다.
+- **systemd:** 저장소의 systemd/dcu-launchd.service를 통해 Ubuntu 부팅 시 launchd를 시작하고 launchd 데몬의 생명주기를 감독한다. 운영 호스트의 설치·활성화·drop-in 적용 여부는 별도 확인한다.
 - **launchd:** 정적 레지스트리에 등록된 diagd 실행 파일을 시작하고 100ms 주기로 실행 상태 및 중복 실행을 감시·복구한다.
 - **diagd:** 외부 클라이언트 통신, 명령 수신 및 검증, 명령에 대응하는 시스템 수준 동작 요청, 결과 및 진단 로그 기록을 담당한다.
-- **외부 관리 클라이언트:** 인증된 요청을 전송하고 응답을 확인한다. 초기 개발·검증 클라이언트는 Windows PC를 가정한다.
+- **외부 관리 클라이언트:** Windows BAT가 DPAPI로 보호된 자격 증명을 이용해 DCU1 challenge-response를 수행하고 서버 응답을 확인한다.
 
-diagd는 launchd의 프로세스 감시 기능을 대체하지 않는다. 명령 `0`의 동작 대상은 diagd가 아니라 Ubuntu 시스템 전체다.
+diagd는 launchd의 프로세스 감시 기능을 대체하지 않는다. 인증된 reboot 요청의 대상은 diagd 프로세스가 아니라 Ubuntu 시스템 전체다.
 
 ## 3. 현재 구현 범위
 
@@ -22,11 +27,14 @@ diagd는 launchd의 프로세스 감시 기능을 대체하지 않는다. 명령
 - SIGTERM 및 SIGINT를 받아 정상 종료
 - launchd가 실행 파일을 감시하고 중복 실행을 복구
 - launchd와 동일한 출력 디렉터리에 실행 파일 배치
-- TCP IPv4 서버 및 ASCII `0` 단일 명령 수신
-- `DIAGD_ALLOWED_CLIENT`에 지정된 단일 IPv4 클라이언트 주소 허용
-- 명령이 정확히 1바이트 `0`인지 확인한 뒤 Linux `reboot(RB_AUTOBOOT)`로 시스템 전체 재부팅 요청
-- SIGTERM/SIGINT 정상 종료 및 `--self-test` 명령 파서 검사
-- `DIAGD_DRY_RUN=1`을 통한 재부팅 syscall 비활성화 테스트 모드
+- TCP IPv4 서버 및 DCU1 line-framed challenge-response 요청 처리
+- DCU1 HELLO / DCU1 CHALLENGE / DCU1 AUTH 프레임 처리
+- DIAGD_ALLOWED_CLIENT에 지정된 단일 IPv4 주소 allow-list (미설정 시 loopback만 허용)
+- 고정 helper 경로 /usr/libexec/dcu-diagd-reboot-helper를 비대화형 sudo로 실행하고 helper의 challenge/result를 중계
+- diagd는 root 전용 HMAC secret을 직접 읽거나 reboot syscall을 직접 호출하지 않음
+- SIGTERM/SIGINT 정상 종료 및 프로토콜 self-test 지원
+- helper의 HMAC-SHA-256 인증, challenge 만료, constant-time MAC 비교, nonce replay 방지
+- helper의 실제 reboot syscall은 별도 CMake 옵션으로 컴파일 제어되며 기본값은 OFF
 
 ## 4. 목표 아키텍처 초안
 
@@ -523,3 +531,60 @@ DRY-RUN helper는 reboot compile-time 경로에 진입하지 않으므로 resetr
 - diagd self-test, 기본 helper의 인증 실패 fail-closed, 기본 helper에서 reboot 심볼이 제외된 점 및 opt-in helper의 컴파일 성공을 확인한다.
 - 운영 배포 후 diagd 시작 로그에서 파일 부재 시 메모리 기본값 0 사용을 확인했다. resetreason 파일이 생성되지 않은 것도 확인했다.
 - DRY-RUN 설정을 유지했으므로 실제 reboot 요청에 따른 파일 기록 및 reboot syscall은 실행하지 않았다. 값 1을 가진 파일의 운영 startup 적재 경로는 아직 별도 테스트하지 않았다.
+
+
+## 23. main 기준 현재 아키텍처 및 구현 기준 (2026-12-14)
+
+이 절은 과거 프로토콜 설명과 구현 이력 중 현재 main과 충돌하는 내용을 정리하는 기준이다. 현재 구현의 판단은 이 절과 실제 main 소스를 우선한다.
+
+### 23.1 요청 흐름과 책임 분리
+
+1. Windows diagd-reboot.bat가 TCP 연결을 열고 DCU1 HELLO 프레임을 전송한다.
+2. diagd는 DIAGD_ALLOWED_CLIENT IPv4 allow-list를 확인한 후 고정 helper /usr/libexec/dcu-diagd-reboot-helper를 sudo -n으로 실행한다.
+3. helper는 root 전용 secret 및 replay 상태를 검증하고 256-bit nonce와 발급 시각을 포함한 DCU1 CHALLENGE를 생성한다. diagd는 helper의 challenge를 클라이언트로 중계한다.
+4. Windows 클라이언트는 DPAPI CurrentUser 보호 자격 증명으로 HMAC-SHA-256을 계산해 DCU1 AUTH를 전송한다.
+5. helper는 client ID, timestamp, nonce, 고정 reboot action 및 protocol version이 결합된 MAC을 검증하고 challenge 만료와 nonce replay를 검사한다.
+6. helper는 구성된 빌드에 따라 DRY-RUN 또는 실제 reboot 경로의 REBOOTING 결과를 반환한다. diagd는 helper 결과와 종료 상태를 확인한 뒤 허용된 응답만 클라이언트에 전달한다.
+
+### 23.2 인증 및 권한 경계
+
+- diagd는 네트워크 연결과 프로토콜 중계만 담당하며 root secret을 직접 읽지 않는다.
+- helper는 root 소유 secret /etc/dcu/diagd.key 및 root 전용 replay 저장소를 사용한다.
+- diagd는 고정 helper 경로만 인수 없이 sudo -n으로 실행한다. 임의 셸 명령이나 클라이언트 제공 경로를 helper 실행에 사용하지 않는다.
+- HMAC 인증은 전송 암호화가 아니다. TCP 통신 자체의 기밀성은 별도 네트워크 보호에 의존한다.
+- IP allow-list는 보조 접근 필터이며 HMAC 인증을 대체하지 않는다.
+- 저장소의 systemd/dcu-launchd.service는 기본값으로 loopback bind/allow-list, DIAGD_DRY_RUN=1, NoNewPrivileges=true, 빈 capability bounding set을 선언한다. 실제 운영 환경의 drop-in/effective 설정은 별도 확인 대상이다.
+
+### 23.3 현재 CMake 옵션의 정확한 의미
+
+diagd/CMakeLists.txt에는 이름이 비슷하지만 서로 다른 두 옵션이 있다.
+
+| 옵션 | 대상 타깃 | 기본값 | 실제 영향 |
+|---|---|---:|---|
+| DIAGD_ENABLE_REAL_REBOOT | diagd | ON | 현재 main의 diagd 소스에는 이 매크로를 사용하는 reboot syscall 경로가 없다. helper의 실제 재부팅 활성화 여부를 제어하지 않는다. |
+| DIAGD_HELPER_ENABLE_REAL_REBOOT | dcu-diagd-reboot-helper | OFF | ON일 때 helper에 DCU_ENABLE_REAL_REBOOT을 정의하며 helper의 reboot syscall 코드가 컴파일된다. |
+
+- 실제 시스템 재부팅 syscall은 diagd/src/reboot_helper.c의 DCU_ENABLE_REAL_REBOOT 조건부 경로에만 존재한다.
+- helper 옵션 기본값은 OFF이므로 기본 helper 빌드는 reboot syscall 경로를 포함하지 않고 인증 성공 시 DRY-RUN을 반환한다.
+- helper 옵션을 ON으로 빌드해도 실제 재부팅에는 helper 프로세스의 OS 권한과 운영 환경 설정이 별도로 필요하다.
+- DIAGD_DRY_RUN은 현재 diagd/src/main.c에서 읽지 않는다. 과거 문서의 런타임 DRY-RUN 설명을 현재 helper 제어 방식으로 해석하면 안 된다. 현재 기준은 helper의 compile-time 옵션이다.
+
+### 23.4 환경 설정과 기본값
+
+| 설정 | 코드 기본값 | 설명 |
+|---|---|---|
+| DIAGD_BIND_ADDRESS | 0.0.0.0 | TCP IPv4 bind 주소 |
+| DIAGD_PORT | 47000 | TCP listen 포트 |
+| DIAGD_ALLOWED_CLIENT | 127.0.0.1 | 단일 허용 클라이언트 IPv4 주소 |
+| helper 경로 | /usr/libexec/dcu-diagd-reboot-helper | diagd가 실행하는 고정 helper 경로 |
+| secret 경로 | /etc/dcu/diagd.key | helper가 읽는 root 전용 secret |
+| replay 경로 | /var/lib/dcu-diagd/nonces | helper의 nonce replay 상태 |
+
+실행 환경변수는 systemd unit 또는 운영 drop-in에서 덮어쓸 수 있다. 위 표는 소스 기본값이며 운영 호스트의 effective 값과 동일하다고 단정하지 않는다.
+
+### 23.5 이전 문서 및 이력의 적용 범위
+
+- ASCII 단일 바이트 0 요청 규약은 이전 구현의 이력이다. 현재 Windows BAT 및 diagd는 DCU1 challenge-response를 사용한다.
+- diagd/AUTHENTICATED-REBOOT.md와 topic/diagd-authenticated-reboot.md는 DCU-REBOOT-V1 및 이전 사용자 소유 key/systemd-unit 경로를 설명하는 LEGACY 문서다. 현재 운영·설치 절차로 사용하지 않는다.
+- 섹션 17~20은 설계·구현 이력으로 유지한다. 섹션 21의 과거 검증 경계 및 상태는 해당 날짜의 스냅샷이며 현재 main의 구현 상태를 설명하는 기준으로 사용하지 않는다.
+- 실제 운영 호스트의 설치 상태, systemd effective unit, secret 파일 메타데이터, Windows-서버 HMAC end-to-end 및 helper reboot 옵션으로 실제 재부팅 가능한 상태인지는 이 문서의 소스 확인만으로 확정하지 않는다. 각 항목은 운영 환경에서 별도 검증한다.
