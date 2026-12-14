@@ -254,3 +254,14 @@ ssh -i "<SSH_PRIVATE_KEY_FILE>" -o IdentitiesOnly=yes -o BatchMode=yes -o Connec
 ```
 
 - 개인키 내용, 실제 접속 주소, 계정명, 호스트명 및 사용자별 경로는 조회·출력·공개 기록하지 않는다. 접속 검증은 실제 원격 출력과 종료 코드로 판정한다.
+
+
+## 2026-12-15 DeskMCP 전체 접근 설정 및 Ubuntu SSH 재검증
+
+- 사용자가 DeskMCP의 로컬 접근 설정을 전체 범위로 변경하고 Fully Unlocked 프로필을 선택한 뒤 앱을 재실행했다.
+- 재실행 후 정책 상태를 다시 조회하고 Windows 사용자 프로필의 SSH 디렉터리에 접근해 기존 SSH 자산을 확인했다. 기존 Ed25519 개인키·공개키 쌍과 known_hosts가 존재함을 확인했다. 개인키 내용은 읽거나 출력하지 않았다.
+- 과거 성공 이력과 저장소 RULES.md의 필수 접속 절차를 대조한 뒤 기존 개인키를 명시적으로 지정하고 `IdentitiesOnly=yes`, `BatchMode=yes`, `ConnectTimeout=8`, `StrictHostKeyChecking=yes`를 적용해 비대화형 SSH를 실행했다.
+- 원격 응답에서 로그인 계정, Ubuntu 호스트 식별 정보, Linux 커널 및 아키텍처를 확인했고 SSH 명령 종료 코드 0을 확인했다. 따라서 DeskMCP → Windows OpenSSH → Ubuntu의 기존 무암호 공개키 인증 경로가 재검증됐다.
+- 재사용 규칙: DeskMCP 접근 설정을 변경한 뒤에는 앱 재실행/세션 재연결 후 정책 상태를 다시 조회한다. `fully-unlocked` 적용 여부와 민감 경로 접근 가능 여부를 확인하고, SSH 접속 전 RULES.md·본 토픽·최근 로그의 성공 이력을 먼저 확인한다. 기존 키를 `-i`로 명시하며 개인키 내용은 절대 읽거나 기록하지 않는다.
+- 공개 저장소에는 실제 IP, Linux 계정명, 호스트명, 개인키 파일명·경로 및 키 지문을 기록하지 않는다.
+- 이번 작업은 DeskMCP 권한 설정 확인과 SSH 연결 검증에 한정된다. DCU 소스 코드·설계 변경, Ubuntu 빌드·테스트, 서비스 변경 및 재부팅은 수행하지 않았다.
