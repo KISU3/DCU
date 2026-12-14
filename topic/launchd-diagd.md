@@ -133,8 +133,7 @@ Ubuntu에서 저장소 루트 기준으로 실행한다.
 
 Windows에서 diagd의 TCP 명령을 전송하기 위해 다음 클라이언트 파일을 저장소의 `tools/`에 둔다.
 
-- `tools/diagd-reboot.bat`: 사용자가 직접 실행하는 BAT 진입점. Ubuntu 호스트 주소와 포트를 입력받고, 명령 전송 전 `REBOOT` 확인을 요구한다.
-- `tools/diagd-reboot.ps1`: .NET `TcpClient`로 diagd에 연결해 ASCII `0` 한 바이트를 전송하고 송신 방향을 half-close한다. diagd 응답을 읽어 dry-run 승인과 실제 재부팅 승인, 잘못된 명령 및 거부 응답을 구분한다.
+- `tools/diagd-reboot.bat` 및 `tools/diagd-reboot.ps1`는 구형 ASCII 단일 바이트 프로토콜용 루트 복사본으로, 현재 DCU1 클라이언트와 중복되어 제거했다. 현재 Windows 실행 진입점은 `diagd/tools/diagd-reboot.bat`이다.
 
 실행 조건 및 주의사항:
 
