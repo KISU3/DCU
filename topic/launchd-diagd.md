@@ -900,3 +900,12 @@ ss -ltn
 - 2026-12-14: Windows에서 기존 Ed25519 개인키를 `-i`로 명시하고 `IdentitiesOnly=yes`, `BatchMode=yes`를 적용한 OpenSSH 접속에 성공했다.
 - 해당 접속 경로로 Ubuntu의 부팅 시각 및 systemd 서비스 상태를 읽기 전용 확인했다.
 - 공개 문서에는 실제 주소, 계정명, 개인키 파일명과 사용자별 경로를 남기지 않는다.
+
+
+## resetreason 진단 조회 요구사항
+
+- diagd 시작 시 일회성 소비해 메모리에 보관한 resetreason을 인증된 진단 명령 `GET_RESET_REASON`으로 조회할 수 있도록 한다.
+- 응답 형식은 `RESET_REASON 0\n` 또는 `RESET_REASON 1\n`이다.
+- 조회는 메모리만 읽는 읽기 전용 동작이며 파일 재조회·상태 변경·reboot 동작을 일으키지 않는다.
+- reboot와 동일한 DCU1 인증 및 allow-list를 적용하며, helper의 action 인증 범위에 진단 action을 추가한다. 진단 요청은 reboot 경로와 분리한다.
+- 현재 구현에는 진단 명령이 없으므로 소스·프로토콜 구현과 테스트가 남아 있다.
