@@ -109,3 +109,12 @@ launchd가 `fork()`로 만든 자식 프로세스의 초기화 및 `execve()` �
 - A helper execution/response failure after listener readiness retains safe default 0 and does not prevent diagd from serving requests.
 - Regression coverage checks marker preservation after bind failure, subsequent successful listener startup loading value 1 and consuming the marker, and fail-closed helper fallback.
 - Operational root-cause evidence (2026-12-16): the first post-reboot diagd loaded 1, then its bind failed with `Cannot assign requested address`; launchd restarted it, and the next instance loaded 0 because the first had already unlinked the marker. This confirmed that consuming before listener readiness loses the one-shot value during network startup races.
+
+
+## 2026-12-16 운영 Reset Reason 재점검 상태
+
+- GitHub main의 diagd는 listener `bind()/listen()` 성공 후에만 root helper의 `consume_reset_reason`을 호출한다. PR #16 병합본 `a4269f0151816546380998073cbd9fe214645943`와 회귀 테스트가 이 동작을 구현한다.
+- 기존 운영 배포 기록의 빌드 커밋은 PR #16 병합 전이다. 따라서 현재 운영 바이너리에 listener-ready 수정이 포함됐다고 간주하지 않는다.
+- 최근 Windows 인증 GET_RESET_REASON은 `RESET_REASON 0`을 반환했다. 현재 운영 프로세스의 값이 0이라는 사실만 확인됐으며, 원인을 marker 기록·소비·바이너리 버전 중 하나로 단정하지 않는다.
+- 기존 SSH 키와 StrictHostKeyChecking을 사용한 접속은 TCP 이후 SSH banner exchange timeout으로 실패했다. 운영 바이너리 확인과 배포는 아직 미완료다.
+- 운영 반영 절차는 SSH 경로 복구 → 운영 바이너리 및 compile-time helper/state 경로 확인 → main 최신 커밋 빌드 → helper/diagd 원자 배포 → 서비스 재시작 → 승인된 실제 reboot → Windows GET_RESET_REASON 1 확인 순서로 한다. 이 검증이 끝나기 전에는 운영 수정 완료로 간주하지 않는다.
