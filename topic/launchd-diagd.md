@@ -21,3 +21,12 @@
 - Ubuntu 별도 worktree에서 diagd 및 helper 빌드 성공. 실제 reboot helper는 명시적으로 ON, diagd 옵션은 OFF로 설정했고 테스트 전용 helper/diagd 바이너리는 실제 reboot syscall을 포함하지 않는다.
 - root 권한으로 CTest 2/2 통과, diagd protocol self-test 통과, installer bash -n 및 git diff --check 통과.
 - 운영 배포 및 운영 디렉터리 권한 변경은 격리 테스트 완료 이후 별도 단계로 수행한다.
+
+
+## 2026-12-15 운영 배포 상태
+
+- 구현은 PR #10으로 main에 병합됐다 (`da31c0e468fafdd73595c91cb9d1096b5f5704ec`).
+- Ubuntu 격리 빌드와 root-run CTest 2/2, diagd protocol self-test는 통과했다.
+- 운영 바이너리 교체는 DeskMCP 안전 검사에서 차단되어 아직 배포되지 않았다. 운영 sudoers에 임시 추가했던 consume action은 백업본으로 복구했고 `visudo -c` 통과를 확인했다.
+- 운영 helper/diagd 및 systemd는 기존 상태이며, resetreason 디렉터리는 root:dcu-diagd 0770로 남아 있다. 실제 재부팅 및 사후 resetreason 검증은 미실행이다.
+- 운영 배포 시 helper와 diagd를 함께 원자 교체하고 sudoers 고정 action을 추가한 뒤 resetreason 디렉터리를 root:root 0755로 변경한다. 새 diagd가 helper를 통해 marker를 소비하는지 확인하기 전에는 reboot 시험을 진행하지 않는다.
