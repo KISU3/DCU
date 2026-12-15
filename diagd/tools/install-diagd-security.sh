@@ -35,7 +35,7 @@ install -o root -g root -m 0750 "$setter" /usr/local/sbin/dcu-diagd-set-secret
 sudoers="/etc/sudoers.d/dcu-diagd"
 tmp_sudoers="$(mktemp /etc/sudoers.d/.dcu-diagd.XXXXXX)"
 trap 'rm -f "$tmp_sudoers"' EXIT
-printf '%s ALL=(root) NOPASSWD: /usr/libexec/dcu-diagd-reboot-helper reboot, /usr/libexec/dcu-diagd-reboot-helper get_reset_reason\n' "$service_user" > "$tmp_sudoers"
+printf '%s ALL=(root) NOPASSWD: /usr/libexec/dcu-diagd-reboot-helper reboot, /usr/libexec/dcu-diagd-reboot-helper get_reset_reason, /usr/libexec/dcu-diagd-reboot-helper consume_reset_reason\n' "$service_user" > "$tmp_sudoers"
 chown root:root "$tmp_sudoers"
 chmod 0440 "$tmp_sudoers"
 visudo -cf "$tmp_sudoers" >/dev/null
