@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-daemon="\${1:?diagd test binary required}"
-test_dir="\${2:?test directory required}"
+daemon="${1:?diagd test binary required}"
+test_dir="${2:?test directory required}"
 if [[ $EUID -ne 0 ]]; then
     echo "SKIP: startup integration requires root" >&2
     exit 77
