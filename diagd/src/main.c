@@ -276,7 +276,7 @@ static int load_reset_reason(void) {
     if (pid == 0) {
         if (dup2(p[1], STDOUT_FILENO) < 0) _exit(126);
         close(p[0]); close(p[1]);
-        execl("/usr/bin/sudo", "sudo", "-n", HELPER_PATH, "consume_reset_reason", (char *)NULL);
+        execl(HELPER_PATH, HELPER_PATH, "consume_reset_reason", (char *)NULL);
         _exit(127);
     }
     close(p[1]);
@@ -356,8 +356,7 @@ static int process_client(int client_fd, const struct sockaddr_in *peer,
         close(input_pipe[1]);
         close(output_pipe[0]);
         close(output_pipe[1]);
-        execl("/usr/bin/sudo", "sudo", "-n", HELPER_PATH,
-              helper_action, (char *)NULL);
+        execl(HELPER_PATH, HELPER_PATH, helper_action, (char *)NULL);
         _exit(127);
     }
 

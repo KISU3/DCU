@@ -18,8 +18,12 @@
 #include <sys/reboot.h>
 #include <linux/reboot.h>
 
+#ifndef SECRET_FILE
 #define SECRET_FILE "/etc/dcu/diagd.key"
+#endif
+#ifndef REPLAY_DIR
 #define REPLAY_DIR "/var/lib/dcu-diagd"
+#endif
 #define REPLAY_NAME "nonces"
 #define LOCK_NAME "nonces.lock"
 #define CLIENT_ID "windows-admin"
