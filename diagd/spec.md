@@ -670,16 +670,14 @@ diagd/CMakeLists.txt에는 이름이 비슷하지만 서로 다른 두 옵션이
 - 실제 reboot syscall은 이 통합 검증에서 호출하지 않았다. 재부팅 테스트는 별도 명시적 승인 후 진행한다.
 
 
-### 24.1 Resetreason consumption before listener initialization (2026-12-16)
+### 24.1 Resetreason consumption after listener readiness (2026-12-16)
 
-- Startup order is: validate command-line/environment configuration, install signal handling, invoke the fixed resetreason-consumption helper, retain the validated result in process memory, then create/bind/listen on the TCP socket and enter the accept loop.
-- Resetreason consumption intentionally occurs before socket(), bind(), and listen(). A later listener setup failure does not restore the already-consumed one-shot marker; launchd may restart diagd, but the consumed value is not persisted across processes.
-- diagd invokes the compile-time fixed HELPER_PATH directly with the fixed consume_reset_reason action. The current /opt/dcu runtime privilege model remains unchanged: helper is root-owned, group dcu-diagd, mode 4750, and diagd does not use sudoers or sudo -n.
+- Startup order is: validate command-line/environment configuration, install signal handling, create the TCP socket, bind the configured address, and successfully listen. Only after listener readiness does diagd invoke the fixed resetreason-consumption helper and cache the validated result in process memory before entering the accept loop.
+- A socket, bind, or listen failure MUST NOT consume the one-shot marker. launchd may restart diagd while network addresses are still being configured; the marker remains on disk until an instance has a working listener.
+- diagd invokes the compile-time fixed HELPER_PATH directly with the fixed `consume_reset_reason` action. The current /opt/dcu runtime privilege model remains unchanged: helper is root-owned, group dcu-diagd, mode 4750, and diagd does not use sudoers or sudo -n.
 - The helper remains the sole authority for resetreason directory/marker access, metadata validation, reading, unlinking, and directory fsync. diagd MUST NOT access the marker path directly.
 - On a valid RESET_REASON 0 or RESET_REASON 1 response with successful helper exit, diagd stores the value and marks the in-memory result valid. Authenticated GET_RESET_REASON requests return only this cached value.
-- If helper execution, I/O, exit status, or response validation fails, diagd retains the safe default value 0, marks the cached result invalid for internal diagnostics, logs the fallback, and continues startup to create the listener. This failure does not prevent other diagd functionality from becoming available.
+- If helper execution, I/O, exit status, or response validation fails after listener readiness, diagd retains the safe default value 0, marks the cached result invalid for internal diagnostics, logs the fallback, and continues serving other requests.
 - The helper's root-owned setuid/capability model and the current /opt/dcu paths/capabilities are not changed by this startup-order update. No sudoers rule, Linux capability, helper installation mode, or service unit change is part of this change.
-- Regression tests verify that a valid marker is consumed before a deliberately unavailable bind address fails, and that an unsafe resetreason directory causes helper failure while diagd still opens its listener with default 0 and leaves the marker untouched.
+- Regression tests verify that a valid marker survives a deliberately unavailable bind address, then is consumed and loaded as 1 by a subsequent instance after a successful listener setup. They also verify that an unsafe resetreason directory causes helper failure while diagd still opens its listener with default 0 and leaves the marker untouched.
 - Do not add retries, marker restoration, direct file access in diagd, or a different privilege-escalation mechanism as part of this behavior.
-- Ubuntu isolated verification: CMake configure/build passed with both real-reboot options OFF; diagd --self-test passed; bash -n passed for the startup regression script; root-run CTest passed 2/2 (helper marker validation and startup ordering/fallback). The test build used a temporary source/build/output tree and test-only state paths. No production binary, service, helper permission, state, or reboot operation was changed.
-
