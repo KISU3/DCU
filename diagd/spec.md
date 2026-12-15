@@ -3,7 +3,7 @@
 > 문서 기준: main 브랜치의 diagd/src/main.c, diagd/src/reboot_helper.c, diagd/CMakeLists.txt, systemd/dcu-launchd.service
 > 현재 네트워크 규약: DCU1 line-framed HMAC-SHA-256 challenge-response
 > 과거 ASCII 0 단일 바이트 프로토콜 및 이전 인증 구현은 현재 기준이 아니다.
-> 마지막 기준 정리: 2026-12-14
+> 마지막 기준 정리: 2026-12-16
 
 ## 1. 목적
 
@@ -681,4 +681,5 @@ diagd/CMakeLists.txt에는 이름이 비슷하지만 서로 다른 두 옵션이
 - The helper's root-owned setuid/capability model and the current /opt/dcu paths/capabilities are not changed by this startup-order update. No sudoers rule, Linux capability, helper installation mode, or service unit change is part of this change.
 - Regression tests verify that a valid marker is consumed before a deliberately unavailable bind address fails, and that an unsafe resetreason directory causes helper failure while diagd still opens its listener with default 0 and leaves the marker untouched.
 - Do not add retries, marker restoration, direct file access in diagd, or a different privilege-escalation mechanism as part of this behavior.
+- Ubuntu isolated verification: CMake configure/build passed with both real-reboot options OFF; diagd --self-test passed; bash -n passed for the startup regression script; root-run CTest passed 2/2 (helper marker validation and startup ordering/fallback). The test build used a temporary source/build/output tree and test-only state paths. No production binary, service, helper permission, state, or reboot operation was changed.
 
