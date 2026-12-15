@@ -51,7 +51,7 @@ if(BUILD_TESTING)
 
     add_executable(diagd-resetreason-startup-test src/main.c)
     target_compile_definitions(diagd-resetreason-startup-test PRIVATE
-        HELPER_PATH="$<TARGET_FILE:dcu-diagd-reboot-helper-test>"
+        HELPER_PATH=\"${CMAKE_CURRENT_BINARY_DIR}/dcu-diagd-reboot-helper-test\"
     )
     target_compile_options(diagd-resetreason-startup-test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME diagd_resetreason_startup
