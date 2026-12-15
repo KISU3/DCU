@@ -18,7 +18,9 @@
 #include <unistd.h>
 
 #define DEFAULT_PORT 47000
+#ifndef HELPER_PATH
 #define HELPER_PATH "/usr/libexec/dcu-diagd-reboot-helper"
+#endif
 #define MAX_LINE 512
 #define IO_TIMEOUT_MS 8000
 #define CHILD_EXIT_TIMEOUT_MS 1000
