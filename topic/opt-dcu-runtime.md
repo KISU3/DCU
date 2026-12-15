@@ -1,0 +1,70 @@
+# 통합 DCU 런타임: /opt/dcu
+
+## 목표
+
+Ubuntu의 DCU 실행·설정·상태·빌드 파일을 `/opt/dcu`로 단일화하고, systemd 서비스는 `dcu.service` 하나만 유지한다. Docker는 사용하지 않는다.
+
+## 디렉터리 기준
+
+- `/opt/dcu/bin/`: launchd, diagd, dcu-diagd-reboot-helper
+- `/opt/dcu/src/`: Git 작업 트리
+- `/opt/dcu/build/`: CMake 빌드 디렉터리
+- `/opt/dcu/config/`: root 전용 설정 및 HMAC secret
+- `/opt/dcu/state/`: root 전용 replay 및 resetreason 상태
+- `/opt/dcu/logs/`: 파일 로그가 필요할 때만 사용. 기본 로그는 journald
+
+실행 파일은 서로 같은 `bin` 디렉터리에 둔다. launchd는 `/proc/self/exe`를 기준으로 sibling `diagd`를 찾으므로 별도 경로 설정 없이 `/opt/dcu/bin/diagd`를 실행한다.
+
+## 프로세스 및 권한
+
+- systemd의 단일 `dcu.service`가 `/opt/dcu/bin/launchd`를 실행한다.
+- launchd 정적 registry는 diagd 한 개만 관리하며, 중복 실행 방지와 프로세스 복구만 담당한다.
+- 서비스 계정은 기존 전용 계정 `dcu-diagd`를 사용한다.
+- diagd는 root helper를 `sudo -n`으로 실행한다. sudoers는 helper의 절대 경로와 고정 action만 허용한다.
+- systemd `NoNewPrivileges=true` 및 빈 CapabilityBoundingSet은 sudo의 setuid 권한 상승을 막을 수 있으므로 사용하지 않는다. sudoers의 정확한 명령 허용이 권한 경계다.
+- helper는 root 소유 실행 파일이며 secret/replay/resetreason 경로는 CMake compile definition으로 지정한다.
+- secret은 `/opt/dcu/config/diagd.key`, replay 상태는 `/opt/dcu/state/replay`, resetreason marker는 `/opt/dcu/state/resetreason`에 둔다. secret은 root:root 0600, 상태 디렉터리는 root 소유·비그룹/월드쓰기여야 한다.
+- helper의 실제 reboot syscall은 빌드 옵션으로만 활성화한다. 실제 reboot 요청 테스트는 별도 명시적 승인 후 수행한다.
+
+## 빌드
+
+- launchd와 diagd/helper의 runtime output directory를 `/opt/dcu/bin`으로 지정한다.
+- CMake build directories는 `/opt/dcu/build/launchd`, `/opt/dcu/build/diagd`다.
+- diagd CMake cache는 `DIAGD_OUTPUT_DIRECTORY`, `DIAGD_HELPER_PATH`, `DIAGD_SECRET_FILE`, `DIAGD_REPLAY_DIR`, `DIAGD_RESET_REASON_DIR`를 제공한다.
+- 단위 테스트는 별도 build directory와 테스트 전용 resetreason 경로를 사용한다. 운영 secret/replay/state를 참조하지 않는다.
+
+## systemd
+
+유일하게 유지할 유닛은 `/etc/systemd/system/dcu.service`다. ExecStart는 `/opt/dcu/bin/launchd`다. 운영 로그는 journald를 기본으로 사용한다. writable path는 `/opt/dcu/state`만 허용한다.
+
+## 전환 및 정리 순서
+
+1. main 최신 소스와 RULES/스펙을 확인한다.
+2. 소스 및 CMake를 변경하고 GitHub에 커밋한다.
+3. 기존 운영 서비스는 유지한 채 `/opt/dcu/src`에서 새 빌드를 수행하고 CTest/self-test를 통과시킨다.
+4. `/opt/dcu/config/diagd.key`로 기존 secret을 안전하게 이전하고 소유권·모드를 검증한다. secret 원문은 출력하거나 로그에 남기지 않는다.
+5. 신규 unit을 설치하고 기존 서비스와 충돌하지 않도록 전환 단계에서만 기존 서비스를 정지한 후 새 unit을 시작한다. 새 서비스가 실패하면 기존 unit으로 즉시 rollback한다.
+6. 새 서비스의 process tree, listener, resetreason startup, journal을 검증한다.
+7. 검증이 완료된 뒤에만 기존 `/usr/local/libexec/dcu*`, `/usr/libexec/dcu-diagd-reboot-helper`, `/etc/dcu`, `/var/lib/dcu*`, legacy systemd unit/drop-in/symlink 및 DCU 임시 디렉터리를 정리한다.
+8. 최종적으로 `dcu.service` 하나만 enabled/running인지, `/opt/dcu` 외부에 DCU 관련 실행 파일·상태·설정·서비스가 남지 않았는지 확인한다.
+
+## 보존 및 삭제 기준
+
+- 기존 secret은 신규 위치에서 동일성 검증 후 기존 위치를 삭제한다. secret을 출력·복사해 로그에 남기지 않는다.
+- 운영 상태 파일과 replay nonce는 새 경로로 이전하거나, 해당 기능 특성상 이전 불필요함을 확인한 후 제거한다.
+- 백업은 전환/rollback 동안 root 전용 임시 보관만 허용하고 성공 검증 뒤 제거한다.
+- DCU와 무관한 시스템 파일, 사용자 데이터, SSH 설정 및 인증키는 삭제하지 않는다.
+- Docker 이미지/컨테이너 정리는 범위가 아니다.
+
+## 검증 완료 조건
+
+- CMake configure/build 성공
+- CTest 및 diagd protocol self-test 통과
+- systemd unit syntax 및 daemon-reload 성공
+- `dcu.service` active/enabled
+- launchd → diagd process tree가 /opt/dcu/bin 실행 파일만 가리킴
+- diagd가 localhost:47000에서 예상대로 listen
+- helper가 /opt/dcu/config 및 /opt/dcu/state 경로만 참조
+- resetreason 시작 시 메모리 적재 및 일회성 소비 테스트 통과
+- legacy DCU services/files/directories가 정리되고 dcu.service 외 unit이 남지 않음
+- 실제 reboot 동작은 이 체크리스트에 포함하지 않으며 별도 승인 필요
