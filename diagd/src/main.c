@@ -27,6 +27,7 @@
 
 static volatile sig_atomic_t stopping;
 static int reset_reason;
+static bool reset_reason_valid;
 
 #define RESET_REASON_FILE "/var/lib/dcu-resetreason/resetreason"
 
@@ -257,6 +258,9 @@ static int wait_child_bounded(pid_t pid, int *status, int timeout_ms) {
 }
 
 static int load_reset_reason(void) {
+    reset_reason = 0;
+    reset_reason_valid = false;
+
     int p[2] = {-1, -1};
     if (pipe2(p, O_CLOEXEC) < 0) { perror("diagd: resetreason helper pipe"); reset_reason = 0; return -1; }
     pid_t pid = fork();
@@ -464,6 +468,13 @@ int main(int argc, char **argv) {
     (void)sigaction(SIGINT, &action, NULL);
     (void)signal(SIGPIPE, SIG_IGN);
 
+    /* Consume the one-shot boot marker before attempting listener setup. */
+    (void)load_reset_reason();
+    if (!reset_reason_valid) {
+        fputs("diagd: resetreason unavailable; continuing with default 0\\n",
+              stderr);
+    }
+
     int server_fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (server_fd < 0) {
         perror("socket");
@@ -487,9 +498,6 @@ int main(int argc, char **argv) {
 
     fprintf(stderr, "diagd: authenticated listener on %s:%u\n",
             bind_address, port);
-
-    /* Preserve the one-shot boot marker if socket setup fails. */
-    (void)load_reset_reason();
 
     while (!stopping) {
         reap_pending_child();
