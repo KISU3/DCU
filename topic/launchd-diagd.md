@@ -40,3 +40,13 @@
 - socket 준비 실패 시 helper를 호출하지 않으므로 marker는 디스크에 남고, launchd 재시작 후 네트워크 주소가 준비되면 다음 diagd가 marker를 소비할 수 있다.
 - 회귀 테스트는 존재하는 `1\\n` marker를 둔 상태에서 사용할 수 없는 bind 주소로 daemon을 시작해 조기 종료 및 marker 보존을 확인한 뒤, loopback listener로 재시작해 메모리 `1` 적재와 marker 소비를 확인한다.
 - 이 변경은 marker 권한 모델, helper action, 인증 프로토콜, launchd의 단순 생명주기 감독 역할을 변경하지 않는다.
+
+
+## 2026-12-15 운영 reboot 및 resetreason end-to-end 검증 결과
+
+- 운영 reboot는 공식 Windows 인증 클라이언트의 DCU1 challenge/HMAC 경로를 통해 수행한다. 인증된 reboot 요청 후 실제 boot ID/부팅 시각 변경으로 reboot 실행을 판정한다.
+- 재부팅 직후 네트워크 주소가 준비되지 않아 diagd의 bind가 실패할 수 있다. launchd가 diagd를 재시작하며, listener `bind()/listen()` 성공 전에는 resetreason marker를 소비하지 않는다. listener가 준비된 뒤 helper가 marker를 소비하고 diagd 메모리에 적재한다.
+- 2026-12-15 실제 운영 시험에서 재부팅 후 `dcu.service` active/enabled, launchd → diagd 프로세스 트리, TCP listener 복구를 확인했다. journal에는 authenticated listener 이후 `resetreason loaded: 1`이 기록됐다.
+- 공식 Windows GET_RESET_REASON 인증 조회가 `RESET_REASON 1`을 반환해 재부팅 원인의 end-to-end 전달을 확인했다. 현재 확인된 운영 클라이언트 조회는 1회이며, 동일 프로세스 메모리 값의 반복 조회 일관성은 추가 검증 항목으로 남긴다.
+- systemd capability drop-in은 helper의 replay nonce atomic update에 필요한 `CAP_CHOWN`을 포함해야 한다. host-specific drop-in이 CapabilityBoundingSet을 재설정하는 경우 effective 설정을 확인해 누락이 없도록 한다.
+- 실제 reboot 테스트는 사용자 명시 승인 후에만 수행하며, 비밀값·실제 주소·계정·호스트 식별자는 로그와 공개 토픽에 기록하지 않는다.
