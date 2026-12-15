@@ -35,7 +35,7 @@ Ubuntu의 DCU 실행·설정·상태·빌드 파일을 `/opt/dcu`로 단일화�
 
 ## systemd
 
-유일하게 유지할 유닛은 `/etc/systemd/system/dcu.service`다. ExecStart는 `/opt/dcu/bin/launchd`다. 운영 로그는 journald를 기본으로 사용한다. writable path는 `/opt/dcu/state`만 허용한다.
+유일하게 유지할 유닛은 `/etc/systemd/system/dcu.service`다. ExecStart는 `/opt/dcu/bin/launchd`다. 운영 로그는 journald를 기본으로 사용한다. writable path는 `/opt/dcu/state`만 허용한다. 호스트별 bind/allow-list 주소는 공개 저장소에 넣지 않고 해당 단일 유닛의 로컬 drop-in에 보관한다.
 
 ## 전환 및 정리 순서
 
