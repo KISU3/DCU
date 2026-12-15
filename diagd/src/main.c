@@ -472,7 +472,7 @@ int main(int argc, char **argv) {
     /* Consume the one-shot boot marker before attempting listener setup. */
     (void)load_reset_reason();
     if (!reset_reason_valid) {
-        fputs("diagd: resetreason unavailable; continuing with default 0\\n",
+        fputs("diagd: resetreason unavailable; continuing with default 0\n",
               stderr);
     }
 
