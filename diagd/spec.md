@@ -653,3 +653,18 @@ diagd/CMakeLists.txt에는 이름이 비슷하지만 서로 다른 두 옵션이
 - 운영 secret과 replay nonce를 이전하기 전에 대상 파일의 소유권·모드·크기를 검증한다. secret 내용은 절대 출력하지 않는다.
 - 기존 서비스 정지, legacy 파일 삭제 및 실제 reboot는 새 구성의 격리 빌드·테스트·unit 검증이 끝난 뒤 수행한다. 실제 reboot는 별도 사용자 승인 없이는 실행하지 않는다.
 
+
+
+## 26. 통합 /opt/dcu 배포의 현재 권한·경로 기준 (2026-12-15)
+
+이 절은 기존 23절의 sudo 실행 방식 및 24절의 고정 legacy 경로 설명을 통합 배포 환경에 한해 대체한다. 이전 절은 구현 이력으로 보존한다.
+
+- 단일 systemd unit은 `dcu.service`이며 `/opt/dcu/bin/launchd`를 실행한다. launchd는 sibling 경로의 `/opt/dcu/bin/diagd` 하나만 관리한다.
+- diagd는 `HELPER_PATH` compile definition으로 지정된 helper를 직접 실행한다. sudoers 파일은 사용하지 않는다.
+- helper는 root 소유, group `dcu-diagd`, mode 4750으로 설치한다. helper의 고정 action은 `consume_reset_reason`, `get_reset_reason`, `reboot`뿐이며 임의 명령 실행 인터페이스를 제공하지 않는다.
+- helper는 secret `/opt/dcu/config/diagd.key`, replay store `/opt/dcu/state/replay`, resetreason directory `/opt/dcu/state/resetreason`를 사용한다. 해당 경로는 CMake cache compile definitions로 고정한다.
+- helper의 replay/marker 임시 파일을 root:root로 정규화하기 위해 systemd CapabilityBoundingSet에 `CAP_CHOWN`이 필요하다. 최종 제한 집합은 `CAP_SYS_BOOT CAP_SETUID CAP_SETGID CAP_CHOWN`이다. `NoNewPrivileges=no`는 setuid helper 실행에 필요하다.
+- systemd unit의 writable path는 `/opt/dcu/state`만 허용한다. host-specific bind/allow-list 설정은 공개 저장소에 포함하지 않고 단일 unit의 로컬 drop-in에서 유지한다.
+- 기존 secret 및 replay store는 새 경로와 byte-for-byte 동일성을 확인한 뒤 이전 대상으로 인정한다. secret 원문은 출력하지 않는다.
+- 운영 GET_RESET_REASON은 Windows DPAPI CurrentUser BAT를 통해 실제 수행해 `RESET_REASON 0`을 확인했다. 이 요청은 reboot action을 호출하지 않는다.
+- 실제 reboot syscall은 이 통합 검증에서 호출하지 않았다. 재부팅 테스트는 별도 명시적 승인 후 진행한다.
