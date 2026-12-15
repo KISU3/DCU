@@ -100,13 +100,12 @@ launchd가 `fork()`로 만든 자식 프로세스의 초기화 및 `execve()` �
 
 이 구분을 통해 launchd의 두 책임을 분명히 한다. 오류 파이프는 **시작 시점의 exec 결과 핸드셰이크**, pidfd는 **실행된 자식의 이후 생명주기 감시**를 담당한다.
 
-## diagd Reset Reason startup ordering (2026-12-16)
+## diagd Reset Reason startup ordering (2026-12-16, listener-ready correction)
 
-- diagd는 설정 검증 후 TCP socket 생성보다 먼저 고정 경로의 helper를 실행해 one-shot Reset Reason marker를 소비한다.
-- helper는 기존 /opt/dcu 권한 구조(root 소유, dcu-diagd 그룹, mode 4750)를 그대로 사용하며 diagd는 compile-time HELPER_PATH와 consume_reset_reason 인자만 전달한다. sudoers/sudo -n 방식으로 되돌리지 않는다.
-- 정상 응답은 reset_reason에 저장하고 reset_reason_valid를 true로 설정한다. helper 실행·응답 오류는 값 0 및 valid=false로 남기되 daemon 시작을 중단하지 않는다.
-- helper 실패 후에도 listener를 열어 reboot 및 다른 진단 요청 처리를 계속한다. GET_RESET_REASON은 인증 후 메모리 캐시만 반환한다.
-- 이 순서에서는 marker 소비 이후 bind/listen이 실패해도 marker를 복원하지 않는다. 이 동작은 명시적으로 선택된 one-shot 생명주기 정책이다.
-- 회귀 테스트는 bind 실패보다 marker 소비가 먼저 일어나는지, helper 실패 시 기본값 0으로 listener가 계속 열리는지를 확인한다.
-- helper 권한, systemd capability, /opt/dcu 경로, launchd 감독 방식은 변경하지 않는다.
-
+- diagd validates its configuration, creates the TCP socket, and completes bind/listen before invoking the fixed helper action `consume_reset_reason`.
+- A failed socket/bind/listen setup MUST NOT consume the one-shot marker. launchd can restart diagd while the configured network address is not yet assigned; the marker must remain available for the next instance.
+- Once an instance has a working listener, it consumes the marker through the root-owned helper, caches the validated 0/1 value in memory, and only then enters the accept loop.
+- The helper remains the sole authority for resetreason directory/marker access. The /opt/dcu runtime privilege model remains unchanged: root-owned, `dcu-diagd` group, mode 4750; compile-time HELPER_PATH; no sudoers or `sudo -n`.
+- A helper execution/response failure after listener readiness retains safe default 0 and does not prevent diagd from serving requests.
+- Regression coverage checks marker preservation after bind failure, subsequent successful listener startup loading value 1 and consuming the marker, and fail-closed helper fallback.
+- Operational root-cause evidence (2026-12-16): the first post-reboot diagd loaded 1, then its bind failed with `Cannot assign requested address`; launchd restarted it, and the next instance loaded 0 because the first had already unlinked the marker. This confirmed that consuming before listener readiness loses the one-shot value during network startup races.
