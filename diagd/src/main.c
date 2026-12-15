@@ -68,8 +68,7 @@ static int remaining_ms(const struct timespec *deadline)
     return (int)ms;
 }
 
-static int read_line_timeout(int fd, char *out, size_t cap,
-                             int timeout_ms, bool socket_fd)
+static int read_line_timeout(int fd, char *out, size_t cap, int timeout_ms, bool socket_fd)
 {
     struct timespec deadline;
     if (clock_gettime(CLOCK_MONOTONIC, &deadline) < 0) return -1;
@@ -294,8 +293,7 @@ static int load_reset_reason(void) {
     fprintf(stderr, "diagd: resetreason loaded: %d\n", reset_reason);
     return 0;
 }
-static int process_client(int client_fd, const struct sockaddr_in *peer,
-                          const char *allow)
+static int process_client(int client_fd, const struct sockaddr_in *peer, const char *allow)
 {
     struct timeval timeout = {.tv_sec = 8};
     (void)setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO,
