@@ -668,3 +668,13 @@ diagd/CMakeLists.txt에는 이름이 비슷하지만 서로 다른 두 옵션이
 - 기존 secret 및 replay store는 새 경로와 byte-for-byte 동일성을 확인한 뒤 이전 대상으로 인정한다. secret 원문은 출력하지 않는다.
 - 운영 GET_RESET_REASON은 Windows DPAPI CurrentUser BAT를 통해 실제 수행해 `RESET_REASON 0`을 확인했다. 이 요청은 reboot action을 호출하지 않는다.
 - 실제 reboot syscall은 이 통합 검증에서 호출하지 않았다. 재부팅 테스트는 별도 명시적 승인 후 진행한다.
+
+
+### 24.1 Listener readiness before resetreason consumption
+
+- The resetreason marker is a one-shot boot record. A daemon process must not consume it until its configured TCP listener has completed both `bind()` and `listen()` successfully.
+- Startup order is: validate configuration, create/bind/listen the socket, invoke the fixed `consume_reset_reason` helper, store the validated result in process memory, then begin accepting clients.
+- If socket creation, bind, or listen fails, diagd exits without invoking the consume helper. The marker remains on disk so launchd may restart diagd after the configured network address becomes available.
+- Opening the listening socket before loading the marker does not expose an uninitialized query result: the daemon does not enter its accept loop until helper consumption has completed.
+- A regression integration test must simulate an unavailable bind address while a valid `1\\n` marker exists, verify diagd exits without consuming the marker, then start diagd with a valid address and verify it loads `1`, consumes the marker, and remains running.
+- This preserves the one-shot marker semantics while making startup resilient to network-interface/address readiness races. Do not add arbitrary retry loops or change marker/helper ownership to solve this failure.

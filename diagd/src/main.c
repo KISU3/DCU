@@ -459,8 +459,6 @@ int main(int argc, char **argv)
     }
     if (argc != 1) return 1;
 
-    (void)load_reset_reason();
-
     if (!bind_address || !*bind_address) bind_address = "0.0.0.0";
     if (!allowed_client || !*allowed_client) {
         allowed_client = "127.0.0.1";
@@ -504,6 +502,9 @@ int main(int argc, char **argv)
 
     fprintf(stderr, "diagd: authenticated listener on %s:%u\n",
             bind_address, port);
+
+    /* Preserve the one-shot boot marker if socket setup fails. */
+    (void)load_reset_reason();
 
     while (!stopping) {
         reap_pending_child();
