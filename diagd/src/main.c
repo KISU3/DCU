@@ -283,6 +283,7 @@ static int load_reset_reason(void) {
     if (!strcmp(result, "RESET_REASON 1")) reset_reason = 1;
     else if (!strcmp(result, "RESET_REASON 0")) reset_reason = 0;
     else { fputs("diagd: invalid resetreason helper response; using 0\n", stderr); reset_reason = 0; return -1; }
+    reset_reason_valid = true;
     fprintf(stderr, "diagd: resetreason loaded: %d\n", reset_reason);
     return 0;
 }
