@@ -12,12 +12,20 @@ set -euo pipefail
 
 readonly DEV_USER="$1"
 readonly GIT_REF="${2:-main}"
+git check-ref-format --branch "${GIT_REF}" >/dev/null || {
+  echo "Invalid Git ref." >&2
+  exit 2
+}
 [[ "${DEV_USER}" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]] || {
   echo "Invalid Linux user name." >&2
   exit 2
 }
 getent passwd "${DEV_USER}" >/dev/null || {
   echo "Linux user does not exist: ${DEV_USER}" >&2
+  exit 3
+}
+[[ "$(id -u "${DEV_USER}")" -ne 0 ]] || {
+  echo "The development workspace must not run as root." >&2
   exit 3
 }
 readonly DEV_GROUP="$(id -gn "${DEV_USER}")"
