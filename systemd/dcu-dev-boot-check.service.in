@@ -1,0 +1,34 @@
+[Unit]
+Description=DCU persistent development workspace boot build check
+Documentation=https://github.com/KISU3/DCU
+After=local-fs.target
+ConditionPathIsDirectory=/opt/dcu-dev/source/.git
+
+[Service]
+Type=oneshot
+User=@DCU_DEV_USER@
+Group=@DCU_DEV_GROUP@
+WorkingDirectory=/opt/dcu-dev/source
+ExecStart=/opt/dcu-dev/source/devops/dcu-dev-boot-check.sh
+RemainAfterExit=yes
+TimeoutStartSec=300
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/opt/dcu-dev/build /opt/dcu-dev/bin
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
