@@ -68,3 +68,17 @@ Ubuntu의 DCU 실행·설정·상태·빌드 파일을 `/opt/dcu`로 단일화�
 - resetreason 시작 시 메모리 적재 및 일회성 소비 테스트 통과
 - legacy DCU services/files/directories가 정리되고 dcu.service 외 unit이 남지 않음
 - 실제 reboot 동작은 이 체크리스트에 포함하지 않으며 별도 승인 필요
+
+## 2026-12-16 운영 런타임 교체 완료
+
+- main 커밋 `cefa00a0b37a930c6c86a5542a03360a3f11df2f` 기준으로 Ubuntu 운영 빌드 및 배포를 완료했다.
+- `/opt/dcu/bin/launchd`, `diagd`, `dcu-diagd-reboot-helper`를 최신 빌드로 원자 교체했다. helper는 `root:dcu-diagd 4750`, 실행 파일 두 개는 `root:root 0755`다.
+- CMake compile definition은 helper, secret, replay, resetreason 경로를 모두 `/opt/dcu` 하위로 고정했다. 실제 reboot 지원 빌드 옵션은 기존 운영 기능과 동일하게 ON으로 유지했으며 reboot action은 실행하지 않았다.
+- `/etc/systemd/system/dcu.service`를 저장소 기준 unit으로 교체했다. 호스트별 bind/allow-list 값은 `/opt/dcu/config/diagd.env` (root:root 0640)로 이전했다.
+- 기존 `dcu.service.d/10-network.conf`, `30-helper-capabilities.conf`를 제거해 drop-in 없는 단일 `dcu.service`로 정리했다. capability bounding set은 unit 본문에 `CAP_SYS_BOOT CAP_SETUID CAP_SETGID CAP_CHOWN`으로 명시했다.
+- `dcu.service`는 enabled/active 상태이며 launchd와 diagd 실행 파일 경로는 각각 `/opt/dcu/bin/launchd`, `/opt/dcu/bin/diagd`다. listener 및 authenticated Reset Reason 조회를 확인했다.
+- 시작 journal에서 `resetreason loaded`가 `authenticated listener`보다 먼저 기록됨을 확인했다. Windows DPAPI CurrentUser 클라이언트의 인증 조회 결과는 `RESET_REASON 0`이었다.
+- launchd/diagd/helper CMake 빌드, diagd protocol self-test, root CTest 2/2, systemd unit syntax 검증이 통과했다. launchd 빌드에서 timerfd read 반환값 무시 관련 기존 compiler warning 두 건은 남았으나 빌드는 성공했다.
+- `/opt` 바로 아래에는 `dcu`만 존재한다. DCU 실행 파일·소스·빌드·설정·상태는 모두 `/opt/dcu`에 있고, systemd가 요구하는 unit 파일 및 enable symlink만 표준 systemd 경로에 남긴다. 기존 helper 경로, sudoers, 별도 `/etc/dcu`, `/var/lib/dcu*` 구성은 존재하지 않는다.
+- 전환 백업은 검증 완료 후 삭제했다. secret, replay 상태, resetreason 상태는 보존했다.
+- 실제 reboot는 수행하지 않았다.
