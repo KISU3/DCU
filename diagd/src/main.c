@@ -469,13 +469,6 @@ int main(int argc, char **argv) {
     (void)sigaction(SIGINT, &action, NULL);
     (void)signal(SIGPIPE, SIG_IGN);
 
-    /* Consume the one-shot boot marker before attempting listener setup. */
-    (void)load_reset_reason();
-    if (!reset_reason_valid) {
-        fputs("diagd: resetreason unavailable; continuing with default 0\n",
-              stderr);
-    }
-
     int server_fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (server_fd < 0) {
         perror("socket");
@@ -495,6 +488,16 @@ int main(int argc, char **argv) {
         perror("bind/listen");
         close(server_fd);
         return 1;
+    }
+
+    /*
+     * Keep the one-shot marker until an instance has a working listener.
+     * launchd may restart diagd while network addresses are still coming up.
+     */
+    (void)load_reset_reason();
+    if (!reset_reason_valid) {
+        fputs("diagd: resetreason unavailable; continuing with default 0\n",
+              stderr);
     }
 
     fprintf(stderr, "diagd: authenticated listener on %s:%u\n",
