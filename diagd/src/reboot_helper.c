@@ -23,6 +23,9 @@
 #define REPLAY_NAME "nonces"
 #define LOCK_NAME "nonces.lock"
 #define CLIENT_ID "windows-admin"
+#ifndef DCU_RESET_REASON_DIR
+#define DCU_RESET_REASON_DIR "/var/lib/dcu-resetreason"
+#endif
 #define TTL_SECONDS 30
 #define MAX_REPLAY_BYTES (1024U * 1024U)
 
@@ -341,10 +344,38 @@ cleanup:
     return result;
 }
 
+static int consume_reset_reason(void) {
+    int dirfd = open(DCU_RESET_REASON_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dirfd < 0) { perror("resetreason directory open failed"); return 3; }
+    struct stat ds;
+    if (fstat(dirfd, &ds) < 0 || !S_ISDIR(ds.st_mode) || ds.st_uid != 0 || (ds.st_mode & 022) != 0) {
+        fputs("resetreason directory metadata rejected\n", stderr); close(dirfd); return 3;
+    }
+    int fd = openat(dirfd, "resetreason", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) { if (errno == ENOENT) { close(dirfd); puts("RESET_REASON 0"); return 0; } perror("resetreason marker open failed"); close(dirfd); return 3; }
+    struct stat fs;
+    if (fstat(fd, &fs) < 0 || !S_ISREG(fs.st_mode) || fs.st_uid != 0 || (fs.st_mode & 022) != 0 || fs.st_size != 2) {
+        fputs("resetreason marker metadata rejected; preserving marker\n", stderr); close(fd); close(dirfd); puts("RESET_REASON 0"); return 0;
+    }
+    char value[3] = {0}; size_t used = 0;
+    while (used < 2) {
+        ssize_t n = read(fd, value + used, 2 - used);
+        if (n < 0) { if (errno == EINTR) continue; perror("resetreason marker read failed"); close(fd); close(dirfd); return 3; }
+        if (n == 0) { fputs("resetreason marker truncated; preserving marker\n", stderr); close(fd); close(dirfd); puts("RESET_REASON 0"); return 0; }
+        used += (size_t)n;
+    }
+    close(fd);
+    int reason;
+    if (value[0] == '1' && value[1] == '\n') reason = 1;
+    else if (value[0] == '0' && value[1] == '\n') reason = 0;
+    else { fputs("resetreason marker content rejected; preserving marker\n", stderr); close(dirfd); puts("RESET_REASON 0"); return 0; }
+    if (unlinkat(dirfd, "resetreason", 0) < 0 || fsync(dirfd) < 0) { perror("resetreason marker consume failed"); close(dirfd); return 3; }
+    close(dirfd); printf("RESET_REASON %d\n", reason); return 0;
+}
 #ifdef DCU_ENABLE_REAL_REBOOT
 static int write_reset_reason(void)
 {
-    int dirfd = open("/var/lib/dcu-resetreason",
+    int dirfd = open(DCU_RESET_REASON_DIR,
                      O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (dirfd < 0) return -1;
 
@@ -414,11 +445,14 @@ int main(int argc, char **argv)
 {
     if (argc != 2 ||
         (strcmp(argv[1], "reboot") != 0 &&
-         strcmp(argv[1], "get_reset_reason") != 0)) {
+         strcmp(argv[1], "get_reset_reason") != 0 &&
+         strcmp(argv[1], "consume_reset_reason") != 0)) {
         puts("AUTH-FAILED");
         return 2;
     }
     const char *action = argv[1];
+    if (strcmp(action, "consume_reset_reason") == 0)
+        return consume_reset_reason();
     unsigned char secret[32] = {0};
     unsigned char nonce[32] = {0};
     unsigned char expected[EVP_MAX_MD_SIZE] = {0};
