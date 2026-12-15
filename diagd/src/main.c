@@ -18,7 +18,9 @@
 #include <unistd.h>
 
 #define DEFAULT_PORT 47000
+#ifndef HELPER_PATH
 #define HELPER_PATH "/usr/libexec/dcu-diagd-reboot-helper"
+#endif
 #define MAX_LINE 512
 #define IO_TIMEOUT_MS 8000
 #define CHILD_EXIT_TIMEOUT_MS 1000
@@ -28,53 +30,7 @@ static int reset_reason;
 
 #define RESET_REASON_FILE "/var/lib/dcu-resetreason/resetreason"
 
-static int load_reset_reason(void)
-{
-    struct stat st;
-    int fd = open(RESET_REASON_FILE, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0) {
-        if (errno == ENOENT) {
-            reset_reason = 0;
-            fputs("diagd: resetreason file absent; using 0\n", stderr);
-            return 0;
-        }
-        perror("diagd: cannot open resetreason; using 0");
-        reset_reason = 0;
-        return -1;
-    }
-
-    if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_uid != 0 ||
-        (st.st_mode & 022) != 0 || st.st_size != 2) {
-        close(fd);
-        fputs("diagd: invalid resetreason file metadata; using 0\n", stderr);
-        reset_reason = 0;
-        return -1;
-    }
-
-    char value[3] = {0};
-    ssize_t n;
-    do { n = read(fd, value, sizeof(value)); } while (n < 0 && errno == EINTR);
-    int saved = errno;
-    close(fd);
-    errno = saved;
-    if (n == 2 && value[0] == '1' && value[1] == '\n') {
-        reset_reason = 1;
-        fputs("diagd: resetreason loaded: 1\n", stderr);
-        if (unlink(RESET_REASON_FILE) < 0)
-            perror("diagd: cannot consume resetreason");
-        return 0;
-    }
-    if (n == 2 && value[0] == '0' && value[1] == '\n') {
-        reset_reason = 0;
-        fputs("diagd: resetreason loaded: 0\n", stderr);
-        if (unlink(RESET_REASON_FILE) < 0)
-            perror("diagd: cannot consume resetreason");
-        return 0;
-    }
-    fputs("diagd: malformed resetreason content; using 0\n", stderr);
-    reset_reason = 0;
-    return -1;
-}
+static int load_reset_reason(void);
 
 static void on_signal(int sig)
 {
@@ -312,6 +268,32 @@ static int wait_child_bounded(pid_t pid, int *status, int timeout_ms)
     return -1;
 }
 
+static int load_reset_reason(void) {
+    int p[2] = {-1, -1};
+    if (pipe2(p, O_CLOEXEC) < 0) { perror("diagd: resetreason helper pipe"); reset_reason = 0; return -1; }
+    pid_t pid = fork();
+    if (pid < 0) { perror("diagd: resetreason helper fork"); close(p[0]); close(p[1]); reset_reason = 0; return -1; }
+    if (pid == 0) {
+        if (dup2(p[1], STDOUT_FILENO) < 0) _exit(126);
+        close(p[0]); close(p[1]);
+        execl("/usr/bin/sudo", "sudo", "-n", HELPER_PATH, "consume_reset_reason", (char *)NULL);
+        _exit(127);
+    }
+    close(p[1]);
+    char result[MAX_LINE] = {0};
+    int rr = read_line_timeout(p[0], result, sizeof(result), IO_TIMEOUT_MS, false);
+    close(p[0]);
+    int status = 0;
+    if (rr < 0 || wait_child_bounded(pid, &status, CHILD_EXIT_TIMEOUT_MS) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        (void)terminate_child_bounded(pid, CHILD_EXIT_TIMEOUT_MS);
+        fputs("diagd: resetreason helper failed; using 0\n", stderr); reset_reason = 0; return -1;
+    }
+    if (!strcmp(result, "RESET_REASON 1")) reset_reason = 1;
+    else if (!strcmp(result, "RESET_REASON 0")) reset_reason = 0;
+    else { fputs("diagd: invalid resetreason helper response; using 0\n", stderr); reset_reason = 0; return -1; }
+    fprintf(stderr, "diagd: resetreason loaded: %d\n", reset_reason);
+    return 0;
+}
 static int process_client(int client_fd, const struct sockaddr_in *peer,
                           const char *allow)
 {

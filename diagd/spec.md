@@ -615,3 +615,25 @@ diagd/CMakeLists.txt에는 이름이 비슷하지만 서로 다른 두 옵션이
 - 운영 systemd drop-in이 저장소 unit의 loopback 기본값과 다른 bind/allow-list 및 capability 설정을 적용 중임을 확인했다. 현재 동작은 조회 성공으로 확인했지만, 운영 네트워크 노출·권한 범위의 적정성은 별도 보안 검토 대상으로 남긴다.
 
 - 추가 읽기 전용 확인: 설치된 root 소유 helper 바이너리에 reboot 심볼이 존재했고, `dcu-reboot.service`는 loaded/inactive 상태였다. 서비스 계정의 sudo 정책에는 reboot helper action 및 reboot systemd unit 시작 권한도 포함되어 있다. 실제 reboot action은 호출하지 않았다. 따라서 운영 환경은 단순 조회 전용이 아니라 승인된 경로로 실제 재부팅이 가능한 구성으로 취급해야 한다.
+
+
+## 23. Root-helper-owned resetreason consumption (2026-12-15)
+
+### Authority boundary
+
+- The resetreason directory is root-owned and must not be writable by the diagd service group or other unprivileged users. Canonical directory metadata is root:root mode 0755.
+- diagd MUST NOT open, unlink, or otherwise mutate the resetreason marker directly.
+- At process startup, before opening the TCP listener, diagd invokes the fixed helper path through `sudo -n` with exactly one fixed action argument: `consume_reset_reason`.
+- The helper opens the fixed directory with `O_DIRECTORY|O_NOFOLLOW`, verifies root ownership and absence of group/other write permission, then opens the fixed marker with `openat(O_NOFOLLOW)`.
+- A missing marker returns `RESET_REASON 0`. A valid root-owned regular file with no group/other write permission and exact contents `0\\n` or `1\\n` is read, unlinked with `unlinkat`, and followed by directory `fsync`; the helper returns the corresponding `RESET_REASON 0/1`.
+- Malformed or unsafe marker metadata/content fails closed to zero and is preserved for diagnosis. Operational I/O or unlink failures return a nonzero helper status; diagd logs the failure and retains zero.
+- diagd stores only the validated helper result in process memory. Authenticated GET_RESET_REASON requests continue to return that memory value and never access the marker path.
+- The helper's reboot action remains responsible for atomically writing root-owned marker `1\\n` immediately before the reboot syscall. The same root-only directory policy is required for both write and consume paths.
+- The sudoers policy grants only the exact helper action `consume_reset_reason` in addition to the already authorized `reboot` and `get_reset_reason` actions. No root daemon, broad shell command, or additional Linux capability is granted.
+
+### Required verification
+
+- Helper tests cover absent marker, valid zero, valid one, malformed contents, symlink rejection, unsafe owner/mode, successful unlink, and repeat consumption returning zero.
+- Startup integration verifies diagd consumes through the helper before binding the listener and then serves the in-memory value repeatedly.
+- The operational resetreason directory must be migrated to root:root 0755 only after the new helper and exact sudoers action are installed and validated.
+- The real reboot test is performed only after isolated tests pass and the running service is confirmed to use the new binaries and policy. After reboot, verify boot-time change, service recovery, first authenticated query returning one, repeat query remaining one, and marker absence.
