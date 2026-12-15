@@ -647,7 +647,7 @@ diagd/CMakeLists.txt에는 이름이 비슷하지만 서로 다른 두 옵션이
 - launchd는 자신의 실행 파일과 같은 디렉터리의 `diagd`를 정적 registry의 유일한 관리 대상으로 실행한다.
 - helper 경로, secret 파일, replay 디렉터리, resetreason 디렉터리는 diagd CMake cache 변수로 지정한다.
 - helper는 root 소유 실행 파일이며 `sudo -n`으로 고정 action만 실행한다.
-- 서비스 계정은 기존 `dcu-diagd`를 유지한다. `NoNewPrivileges=no`는 sudo setuid 실행을 위해 필요하며, CapabilityBoundingSet은 helper에 필요한 `CAP_SYS_BOOT`, `CAP_SETUID`, `CAP_SETGID`로 제한한다.
+- 서비스 계정은 기존 `dcu-diagd`를 유지한다. `NoNewPrivileges=no`는 sudo setuid 실행을 위해 필요하며, CapabilityBoundingSet은 helper에 필요한 `CAP_SYS_BOOT`, `CAP_SETUID`, `CAP_SETGID`, `CAP_CHOWN`으로 제한한다. `CAP_CHOWN`은 replay nonce 및 resetreason 임시 파일의 root 소유권을 정규화하는 atomic write에 필요하다.
 - secret 경로는 `/opt/dcu/config/diagd.key`, replay 및 resetreason 상태는 `/opt/dcu/state` 아래로 둔다.
 - resetreason은 diagd 시작 시 root helper가 읽고 일회성 소비하며, diagd는 반환값을 메모리에 보관한다. GET_RESET_REASON은 메모리 값만 반환한다.
 - 운영 secret과 replay nonce를 이전하기 전에 대상 파일의 소유권·모드·크기를 검증한다. secret 내용은 절대 출력하지 않는다.
