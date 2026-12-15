@@ -15,9 +15,7 @@ RestartSec=2
 TimeoutStopSec=10s
 KillMode=mixed
 UMask=0077
-Environment=DIAGD_BIND_ADDRESS=127.0.0.1
-Environment=DIAGD_PORT=47000
-Environment=DIAGD_ALLOWED_CLIENT=127.0.0.1
+EnvironmentFile=-/opt/dcu/config/diagd.env
 StandardOutput=journal
 StandardError=journal
 PrivateTmp=true
