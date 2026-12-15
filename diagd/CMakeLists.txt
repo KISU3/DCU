@@ -12,13 +12,17 @@ set(CMAKE_C_EXTENSIONS ON)
 option(DIAGD_ENABLE_REAL_REBOOT "Compile the explicit Linux reboot syscall path" ON)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 
+set(DIAGD_OUTPUT_DIRECTORY
+    "${CMAKE_CURRENT_SOURCE_DIR}/../launchd/build"
+    CACHE PATH "Directory for the diagd executable")
+
 add_executable(diagd src/main.c)
 if(DIAGD_ENABLE_REAL_REBOOT)
     target_compile_definitions(diagd PRIVATE DIAGD_ENABLE_REAL_REBOOT=1)
 endif()
 target_compile_options(diagd PRIVATE -Wall -Wextra -Wpedantic)
 set_target_properties(diagd PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../launchd/build"
+    RUNTIME_OUTPUT_DIRECTORY "${DIAGD_OUTPUT_DIRECTORY}"
 )
 
 add_executable(dcu-diagd-reboot-helper src/reboot_helper.c)
@@ -47,7 +51,7 @@ if(BUILD_TESTING)
 
     add_executable(diagd-resetreason-startup-test src/main.c)
     target_compile_definitions(diagd-resetreason-startup-test PRIVATE
-        HELPER_PATH="${CMAKE_CURRENT_BINARY_DIR}/dcu-diagd-reboot-helper-test"
+        HELPER_PATH="$<TARGET_FILE:dcu-diagd-reboot-helper-test>"
     )
     target_compile_options(diagd-resetreason-startup-test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME diagd_resetreason_startup
