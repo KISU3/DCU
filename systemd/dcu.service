@@ -30,6 +30,9 @@ ProtectControlGroups=true
 LockPersonality=true
 RestrictRealtime=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+NoNewPrivileges=no
+CapabilityBoundingSet=CAP_SYS_BOOT CAP_SETUID CAP_SETGID
+AmbientCapabilities=
 ReadWritePaths=/opt/dcu/state
 
 [Install]
