@@ -21,7 +21,7 @@ Ubuntu의 DCU 실행·설정·상태·빌드 파일을 `/opt/dcu`로 단일화�
 - launchd 정적 registry는 diagd 한 개만 관리하며, 중복 실행 방지와 프로세스 복구만 담당한다.
 - 서비스 계정은 기존 전용 계정 `dcu-diagd`를 사용한다.
 - diagd는 root 소유·전용 그룹 실행 권한의 setuid helper를 절대 경로로 직접 실행한다. helper는 고정 action만 제공하고 임의 셸 실행 인터페이스는 없다.
-- systemd `NoNewPrivileges=no`와 helper에 필요한 `CAP_SYS_BOOT`, `CAP_SETUID`, `CAP_SETGID`만 포함한 CapabilityBoundingSet을 사용한다. setuid helper는 root: dcu-diagd, mode 4750으로 설치한다. `dcu-diagd` 그룹 외에는 helper를 실행할 수 없다.
+- systemd `NoNewPrivileges=no`와 helper에 필요한 `CAP_SYS_BOOT`, `CAP_SETUID`, `CAP_SETGID`, `CAP_CHOWN`만 포함한 CapabilityBoundingSet을 사용한다. setuid helper는 root: dcu-diagd, mode 4750으로 설치한다. `dcu-diagd` 그룹 외에는 helper를 실행할 수 없다.
 - helper는 root 소유 실행 파일이며 secret/replay/resetreason 경로는 CMake compile definition으로 지정한다. 설치 모드는 `root:dcu-diagd 4750`이며 sudoers 파일은 필요하지 않다.
 - secret은 `/opt/dcu/config/diagd.key`, replay 상태는 `/opt/dcu/state/replay`, resetreason marker는 `/opt/dcu/state/resetreason`에 둔다. secret은 root:root 0600, 상태 디렉터리는 root 소유·비그룹/월드쓰기여야 한다.
 - helper의 실제 reboot syscall은 빌드 옵션으로만 활성화한다. 실제 reboot 요청 테스트는 별도 명시적 승인 후 수행한다.
