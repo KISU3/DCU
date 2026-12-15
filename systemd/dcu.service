@@ -15,7 +15,6 @@ RestartSec=2
 TimeoutStopSec=10s
 KillMode=mixed
 UMask=0077
-EnvironmentFile=-/opt/dcu/config/diagd.env
 StandardOutput=journal
 StandardError=journal
 PrivateTmp=true
