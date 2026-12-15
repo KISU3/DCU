@@ -3,7 +3,7 @@
 > 문서 기준: main 브랜치의 diagd/src/main.c, diagd/src/reboot_helper.c, diagd/CMakeLists.txt, systemd/dcu-launchd.service
 > 현재 네트워크 규약: DCU1 line-framed HMAC-SHA-256 challenge-response
 > 과거 ASCII 0 단일 바이트 프로토콜 및 이전 인증 구현은 현재 기준이 아니다.
-> 마지막 기준 정리: 2026-12-14
+> 마지막 기준 정리: 2026-12-16
 
 ## 1. 목적
 
@@ -670,11 +670,16 @@ diagd/CMakeLists.txt에는 이름이 비슷하지만 서로 다른 두 옵션이
 - 실제 reboot syscall은 이 통합 검증에서 호출하지 않았다. 재부팅 테스트는 별도 명시적 승인 후 진행한다.
 
 
-### 24.1 Listener readiness before resetreason consumption
+### 24.1 Resetreason consumption before listener initialization (2026-12-16)
 
-- The resetreason marker is a one-shot boot record. A daemon process must not consume it until its configured TCP listener has completed both `bind()` and `listen()` successfully.
-- Startup order is: validate configuration, create/bind/listen the socket, invoke the fixed `consume_reset_reason` helper, store the validated result in process memory, then begin accepting clients.
-- If socket creation, bind, or listen fails, diagd exits without invoking the consume helper. The marker remains on disk so launchd may restart diagd after the configured network address becomes available.
-- Opening the listening socket before loading the marker does not expose an uninitialized query result: the daemon does not enter its accept loop until helper consumption has completed.
-- A regression integration test must simulate an unavailable bind address while a valid `1\\n` marker exists, verify diagd exits without consuming the marker, then start diagd with a valid address and verify it loads `1`, consumes the marker, and remains running.
-- This preserves the one-shot marker semantics while making startup resilient to network-interface/address readiness races. Do not add arbitrary retry loops or change marker/helper ownership to solve this failure.
+- Startup order is: validate command-line/environment configuration, install signal handling, invoke the fixed resetreason-consumption helper, retain the validated result in process memory, then create/bind/listen on the TCP socket and enter the accept loop.
+- Resetreason consumption intentionally occurs before socket(), bind(), and listen(). A later listener setup failure does not restore the already-consumed one-shot marker; launchd may restart diagd, but the consumed value is not persisted across processes.
+- diagd invokes the compile-time fixed HELPER_PATH directly with the fixed consume_reset_reason action. The current /opt/dcu runtime privilege model remains unchanged: helper is root-owned, group dcu-diagd, mode 4750, and diagd does not use sudoers or sudo -n.
+- The helper remains the sole authority for resetreason directory/marker access, metadata validation, reading, unlinking, and directory fsync. diagd MUST NOT access the marker path directly.
+- On a valid RESET_REASON 0 or RESET_REASON 1 response with successful helper exit, diagd stores the value and marks the in-memory result valid. Authenticated GET_RESET_REASON requests return only this cached value.
+- If helper execution, I/O, exit status, or response validation fails, diagd retains the safe default value 0, marks the cached result invalid for internal diagnostics, logs the fallback, and continues startup to create the listener. This failure does not prevent other diagd functionality from becoming available.
+- The helper's root-owned setuid/capability model and the current /opt/dcu paths/capabilities are not changed by this startup-order update. No sudoers rule, Linux capability, helper installation mode, or service unit change is part of this change.
+- Regression tests verify that a valid marker is consumed before a deliberately unavailable bind address fails, and that an unsafe resetreason directory causes helper failure while diagd still opens its listener with default 0 and leaves the marker untouched.
+- Do not add retries, marker restoration, direct file access in diagd, or a different privilege-escalation mechanism as part of this behavior.
+- Ubuntu isolated verification: CMake configure/build passed with both real-reboot options OFF; diagd --self-test passed; bash -n passed for the startup regression script; root-run CTest passed 2/2 (helper marker validation and startup ordering/fallback). The test build used a temporary source/build/output tree and test-only state paths. No production binary, service, helper permission, state, or reboot operation was changed.
+

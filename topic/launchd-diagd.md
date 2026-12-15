@@ -99,3 +99,14 @@ launchd가 `fork()`로 만든 자식 프로세스의 초기화 및 `execve()` �
 - EOF는 쓰기 측 FD가 닫혔다는 신호이지, 자식 프로세스의 지속 생존을 증명하지 않는다. 자식이 오류 보고 전에 비정상 종료해도 EOF가 발생할 수 있다. exec 핸드셰이크 이후의 생존 및 종료 감시는 pidfd/epoll과 wait 계열 회수로 수행한다.
 
 이 구분을 통해 launchd의 두 책임을 분명히 한다. 오류 파이프는 **시작 시점의 exec 결과 핸드셰이크**, pidfd는 **실행된 자식의 이후 생명주기 감시**를 담당한다.
+
+## diagd Reset Reason startup ordering (2026-12-16)
+
+- diagd는 설정 검증 후 TCP socket 생성보다 먼저 고정 경로의 helper를 실행해 one-shot Reset Reason marker를 소비한다.
+- helper는 기존 /opt/dcu 권한 구조(root 소유, dcu-diagd 그룹, mode 4750)를 그대로 사용하며 diagd는 compile-time HELPER_PATH와 consume_reset_reason 인자만 전달한다. sudoers/sudo -n 방식으로 되돌리지 않는다.
+- 정상 응답은 reset_reason에 저장하고 reset_reason_valid를 true로 설정한다. helper 실행·응답 오류는 값 0 및 valid=false로 남기되 daemon 시작을 중단하지 않는다.
+- helper 실패 후에도 listener를 열어 reboot 및 다른 진단 요청 처리를 계속한다. GET_RESET_REASON은 인증 후 메모리 캐시만 반환한다.
+- 이 순서에서는 marker 소비 이후 bind/listen이 실패해도 marker를 복원하지 않는다. 이 동작은 명시적으로 선택된 one-shot 생명주기 정책이다.
+- 회귀 테스트는 bind 실패보다 marker 소비가 먼저 일어나는지, helper 실패 시 기본값 0으로 listener가 계속 열리는지를 확인한다.
+- helper 권한, systemd capability, /opt/dcu 경로, launchd 감독 방식은 변경하지 않는다.
+
