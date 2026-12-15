@@ -637,3 +637,19 @@ diagd/CMakeLists.txt에는 이름이 비슷하지만 서로 다른 두 옵션이
 - Startup integration verifies diagd consumes through the helper before binding the listener and then serves the in-memory value repeatedly.
 - The operational resetreason directory must be migrated to root:root 0755 only after the new helper and exact sudoers action are installed and validated.
 - The real reboot test is performed only after isolated tests pass and the running service is confirmed to use the new binaries and policy. After reboot, verify boot-time change, service recovery, first authenticated query returning one, repeat query remaining one, and marker absence.
+
+
+## 24. 통합 /opt/dcu 운영 배치 기준
+
+현재 운영 배치의 기준은 `topic/opt-dcu-runtime.md`다. Ubuntu의 DCU 관련 실행 파일·설정·상태·빌드 산출물은 `/opt/dcu` 아래에 모으며, systemd는 `dcu.service` 하나만 유지한다.
+
+- systemd는 `/opt/dcu/bin/launchd`를 시작한다.
+- launchd는 자신의 실행 파일과 같은 디렉터리의 `diagd`를 정적 registry의 유일한 관리 대상으로 실행한다.
+- helper 경로, secret 파일, replay 디렉터리, resetreason 디렉터리는 diagd CMake cache 변수로 지정한다.
+- helper는 root 소유 실행 파일이며 `sudo -n`으로 고정 action만 실행한다.
+- 서비스 계정은 기존 `dcu-diagd`를 유지한다. `NoNewPrivileges=no`는 sudo setuid 실행을 위해 필요하며, CapabilityBoundingSet은 helper에 필요한 `CAP_SYS_BOOT`, `CAP_SETUID`, `CAP_SETGID`로 제한한다.
+- secret 경로는 `/opt/dcu/config/diagd.key`, replay 및 resetreason 상태는 `/opt/dcu/state` 아래로 둔다.
+- resetreason은 diagd 시작 시 root helper가 읽고 일회성 소비하며, diagd는 반환값을 메모리에 보관한다. GET_RESET_REASON은 메모리 값만 반환한다.
+- 운영 secret과 replay nonce를 이전하기 전에 대상 파일의 소유권·모드·크기를 검증한다. secret 내용은 절대 출력하지 않는다.
+- 기존 서비스 정지, legacy 파일 삭제 및 실제 reboot는 새 구성의 격리 빌드·테스트·unit 검증이 끝난 뒤 수행한다. 실제 reboot는 별도 사용자 승인 없이는 실행하지 않는다.
+
