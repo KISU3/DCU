@@ -30,3 +30,13 @@
 - 운영 바이너리 교체는 DeskMCP 안전 검사에서 차단되어 아직 배포되지 않았다. 운영 sudoers에 임시 추가했던 consume action은 백업본으로 복구했고 `visudo -c` 통과를 확인했다.
 - 운영 helper/diagd 및 systemd는 기존 상태이며, resetreason 디렉터리는 root:dcu-diagd 0770로 남아 있다. 실제 재부팅 및 사후 resetreason 검증은 미실행이다.
 - 운영 배포 시 helper와 diagd를 함께 원자 교체하고 sudoers 고정 action을 추가한 뒤 resetreason 디렉터리를 root:root 0755로 변경한다. 새 diagd가 helper를 통해 marker를 소비하는지 확인하기 전에는 reboot 시험을 진행하지 않는다.
+
+
+## 2026-12-15 resetreason marker 보존 및 listener 준비 순서
+
+- 운영 reboot 검증에서 첫 diagd가 marker `1`을 메모리에 적재하고 unlink한 직후, 네트워크 주소가 아직 준비되지 않아 `bind()`가 실패하는 경합을 재현했다.
+- launchd가 diagd를 재시작하면서 marker는 이미 소비된 상태이므로 다음 프로세스가 `0`을 적재했다. 이는 일회성 marker를 네트워크 listener 준비 전에 소비한 시작 순서 문제다.
+- 해결 기준: diagd는 설정 검증과 socket `bind()`/`listen()`을 먼저 완료하고, listener 준비가 성공한 뒤 root helper의 고정 `consume_reset_reason` action을 호출한다. helper 결과를 메모리에 저장한 뒤에만 accept loop에 진입한다.
+- socket 준비 실패 시 helper를 호출하지 않으므로 marker는 디스크에 남고, launchd 재시작 후 네트워크 주소가 준비되면 다음 diagd가 marker를 소비할 수 있다.
+- 회귀 테스트는 존재하는 `1\\n` marker를 둔 상태에서 사용할 수 없는 bind 주소로 daemon을 시작해 조기 종료 및 marker 보존을 확인한 뒤, loopback listener로 재시작해 메모리 `1` 적재와 marker 소비를 확인한다.
+- 이 변경은 marker 권한 모델, helper action, 인증 프로토콜, launchd의 단순 생명주기 감독 역할을 변경하지 않는다.
