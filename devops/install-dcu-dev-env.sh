@@ -35,11 +35,15 @@ readonly UNIT_TARGET="/etc/systemd/system/dcu-dev-boot-check.service"
 
 install -d -o root -g root -m 0755 "${ROOT}"
 install -d -o "${DEV_USER}" -g "${DEV_GROUP}" -m 0750 "${BUILD}" "${BIN}"
-install -d -o root -g root -m 0755 /var/lib/dcu-test /var/log/dcu-test
+install -d -o root -g "${DEV_GROUP}" -m 0770 /var/lib/dcu-test /var/log/dcu-test
 
 if [[ ! -e "${SOURCE}" ]]; then
-  runuser -u "${DEV_USER}" -- git clone --single-branch --branch "${GIT_REF}" \
-    https://github.com/KISU3/DCU.git "${SOURCE}"
+  install -d -o "${DEV_USER}" -g "${DEV_GROUP}" -m 0750 "${SOURCE}"
+  if ! runuser -u "${DEV_USER}" -- git clone --single-branch --branch "${GIT_REF}" \
+      https://github.com/KISU3/DCU.git "${SOURCE}"; then
+    rmdir "${SOURCE}" 2>/dev/null || true
+    exit 6
+  fi
 elif [[ ! -d "${SOURCE}/.git" ]]; then
   echo "Refusing to overwrite non-Git path: ${SOURCE}" >&2
   exit 4
