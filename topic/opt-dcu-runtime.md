@@ -43,9 +43,9 @@ Ubuntu의 DCU 실행·설정·상태·빌드 파일을 `/opt/dcu`로 단일화�
 2. 소스 및 CMake를 변경하고 GitHub에 커밋한다.
 3. 기존 운영 서비스는 유지한 채 `/opt/dcu/src`에서 새 빌드를 수행하고 CTest/self-test를 통과시킨다.
 4. `/opt/dcu/config/diagd.key`로 기존 secret을 안전하게 이전하고 소유권·모드를 검증한다. secret 원문은 출력하거나 로그에 남기지 않는다.
-5. 신규 unit을 설치하고 기존 서비스와 충돌하지 않도록 전환 단계에서만 기존 서비스를 정지한 후 새 unit을 시작한다. 새 서비스가 실패하면 기존 unit으로 즉시 rollback한다.
+5. `/opt/dcu/config/diagd.env`에 기존 bind/allow-list 설정을 보존하고, 신규 `dcu.service`를 설치한다. 기존 서비스 정지 후 새 unit을 시작한다. 새 서비스가 실패하면 임시 백업에서 즉시 rollback한다.
 6. 새 서비스의 process tree, listener, resetreason startup, journal을 검증한다.
-7. 검증이 완료된 뒤에만 기존 `/usr/local/libexec/dcu*`, `/usr/libexec/dcu-diagd-reboot-helper`, `/etc/dcu`, `/var/lib/dcu*`, legacy systemd unit/drop-in/symlink 및 DCU 임시 디렉터리를 정리한다.
+7. 검증이 완료된 뒤에만 기존 `/usr/local/libexec/dcu*`, `/usr/libexec/dcu-diagd-reboot-helper`, `/etc/dcu`, `/var/lib/dcu*`, legacy systemd unit/drop-in/symlink 및 DCU 임시 디렉터리를 정리한다. 최종 systemd 구성은 `/etc/systemd/system/dcu.service` 하나이며 호스트별 drop-in은 없다.
 8. 최종적으로 `dcu.service` 하나만 enabled/running인지, `/opt/dcu` 외부에 DCU 관련 실행 파일·상태·설정·서비스가 남지 않았는지 확인한다.
 
 ## 보존 및 삭제 기준
