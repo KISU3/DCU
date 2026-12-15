@@ -43,11 +43,13 @@ if [[ ! -e "${SOURCE}" ]]; then
 elif [[ ! -d "${SOURCE}/.git" ]]; then
   echo "Refusing to overwrite non-Git path: ${SOURCE}" >&2
   exit 4
+elif ! runuser -u "${DEV_USER}" -- test -w "${SOURCE}/.git"; then
+  echo "Existing checkout is not writable by ${DEV_USER}; refusing recursive ownership changes." >&2
+  exit 4
 else
   echo "Existing checkout preserved; no fetch, reset, or overwrite performed."
 fi
 
-chown -R "${DEV_USER}:${DEV_GROUP}" "${SOURCE}" "${BUILD}" "${BIN}"
 chmod 0750 "${SOURCE}"
 [[ -f "${UNIT_SOURCE}" ]] || {
   echo "Missing systemd unit template: ${UNIT_SOURCE}" >&2
