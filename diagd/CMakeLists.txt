@@ -34,26 +34,16 @@ include(CTest)
 if(BUILD_TESTING)
     add_executable(dcu-diagd-reboot-helper-test src/reboot_helper.c)
     target_link_libraries(dcu-diagd-reboot-helper-test PRIVATE OpenSSL::Crypto)
-    target_compile_definitions(dcu-diagd-reboot-helper-test PRIVATE DCU_RESET_REASON_DIR="${CMAKE_CURRENT_BINARY_DIR}/resetreason-helper-test")
-    target_compile_options(dcu-diagd-reboot-helper-test PRIVATE -Wall -Wextra -Wpedantic)
-    add_test(NAME diagd_resetreason_helper COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_resetreason_helper.sh" "$<TARGET_FILE:dcu-diagd-reboot-helper-test>" "${CMAKE_CURRENT_BINARY_DIR}/resetreason-helper-test")
-    set_tests_properties(diagd_resetreason_helper PROPERTIES SKIP_RETURN_CODE 77)
-    add_executable(diagd-resetreason-startup-test src/main.c)
-    target_compile_definitions(diagd-resetreason-startup-test PRIVATE
-        HELPER_PATH="${CMAKE_CURRENT_BINARY_DIR}/dcu-diagd-reboot-helper-test"
+    target_compile_definitions(dcu-diagd-reboot-helper-test PRIVATE
+        DCU_RESET_REASON_DIR="${CMAKE_CURRENT_BINARY_DIR}/resetreason-helper-test"
     )
-    target_compile_options(diagd-resetreason-startup-test PRIVATE -Wall -Wextra -Wpedantic)
-    add_test(NAME diagd_resetreason_startup
-        COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_resetreason_startup.sh"
-                "$<TARGET_FILE:diagd-resetreason-startup-test>"
+    target_compile_options(dcu-diagd-reboot-helper-test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME diagd_resetreason_helper
+        COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_resetreason_helper.sh"
+                "$<TARGET_FILE:dcu-diagd-reboot-helper-test>"
                 "${CMAKE_CURRENT_BINARY_DIR}/resetreason-helper-test"
     )
-    set_tests_properties(diagd_resetreason_startup PROPERTIES
-        SKIP_RETURN_CODE 77
-        DEPENDS diagd_resetreason_helper
-        RESOURCE_LOCK resetreason-helper-test
-    )
-endif()
+    set_tests_properties(diagd_resetreason_helper PROPERTIES SKIP_RETURN_CODE 77)
 
     add_executable(diagd-resetreason-startup-test src/main.c)
     target_compile_definitions(diagd-resetreason-startup-test PRIVATE
