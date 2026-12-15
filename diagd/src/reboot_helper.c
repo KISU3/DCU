@@ -114,9 +114,7 @@ static int write_all(int fd, const char *data, size_t len)
 }
 
 /* Strictly accepts: decimal timestamp, one space, 64 lowercase hex chars, LF. */
-static int parse_replay_record(const char *line, size_t len,
-                               unsigned long long *timestamp,
-                               char nonce[65])
+static int parse_replay_record(const char *line, size_t len, unsigned long long *timestamp, char nonce[65])
 {
     if (len < 1 + 1 + 64 + 1 || line[len - 1] != '\n') return -1;
 
