@@ -94,8 +94,7 @@ static const struct app_config *const app_registry[] = {
 
 static size_t app_count;
 
-static int resolve_sibling_executable(char *path, size_t path_size,
-                                      const char *name)
+static int resolve_sibling_executable(char *path, size_t path_size, const char *name)
 {
     ssize_t length = readlink("/proc/self/exe", path, path_size - 1U);
     if (length < 0) return -1;
@@ -391,8 +390,7 @@ static int pidfd_alive(int fd)
 }
 
 /* Match exact executable identity, not comm/argv; pidfd prevents PID-reuse kills. */
-static int find_app_processes(const struct app_config *config,
-                              struct process_matches *matches)
+static int find_app_processes(const struct app_config *config, struct process_matches *matches)
 {
     struct stat target;
     if (stat(config->path, &target) < 0) return -1;
