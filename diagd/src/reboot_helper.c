@@ -33,8 +33,7 @@
 #define TTL_SECONDS 30
 #define MAX_REPLAY_BYTES (1024U * 1024U)
 
-static int load_secret(unsigned char out[32])
-{
+static int load_secret(unsigned char out[32]) {
     struct stat st;
     int fd = open(SECRET_FILE, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return -1;
@@ -66,8 +65,7 @@ static int load_secret(unsigned char out[32])
     return 0;
 }
 
-static void to_hex(const unsigned char *src, size_t len, char *dst)
-{
+static void to_hex(const unsigned char *src, size_t len, char *dst) {
     static const char digits[] = "0123456789abcdef";
     for (size_t i = 0; i < len; ++i) {
         dst[i * 2] = digits[src[i] >> 4];
@@ -76,15 +74,13 @@ static void to_hex(const unsigned char *src, size_t len, char *dst)
     dst[len * 2] = '\0';
 }
 
-static int hex_nibble(char c)
-{
+static int hex_nibble(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     return -1;
 }
 
-static int from_hex_32(const char *src, unsigned char dst[32])
-{
+static int from_hex_32(const char *src, unsigned char dst[32]) {
     if (strlen(src) != 64) return -1;
     for (size_t i = 0; i < 32; ++i) {
         int hi = hex_nibble(src[i * 2]);
@@ -95,8 +91,7 @@ static int from_hex_32(const char *src, unsigned char dst[32])
     return 0;
 }
 
-static int write_all(int fd, const char *data, size_t len)
-{
+static int write_all(int fd, const char *data, size_t len) {
     while (len > 0) {
         ssize_t n = write(fd, data, len);
         if (n < 0) {
@@ -114,8 +109,7 @@ static int write_all(int fd, const char *data, size_t len)
 }
 
 /* Strictly accepts: decimal timestamp, one space, 64 lowercase hex chars, LF. */
-static int parse_replay_record(const char *line, size_t len, unsigned long long *timestamp, char nonce[65])
-{
+static int parse_replay_record(const char *line, size_t len, unsigned long long *timestamp, char nonce[65]) {
     if (len < 1 + 1 + 64 + 1 || line[len - 1] != '\n') return -1;
 
     size_t digits = 0;
@@ -145,8 +139,7 @@ static int parse_replay_record(const char *line, size_t len, unsigned long long 
  * The lock is a separate, stable inode. The nonce database itself is replaced
  * atomically while holding that lock, so a crash cannot leave a truncated file.
  */
-static int record_nonce(const char *nonce, time_t now)
-{
+static int record_nonce(const char *nonce, time_t now) {
     int dirfd = -1, lockfd = -1, inputfd = -1, tempfd = -1;
     char *input = NULL, *output = NULL;
     char temp_name[96] = {0};
@@ -375,8 +368,7 @@ static int consume_reset_reason(void) {
     close(dirfd); printf("RESET_REASON %d\n", reason); return 0;
 }
 #ifdef DCU_ENABLE_REAL_REBOOT
-static int write_reset_reason(void)
-{
+static int write_reset_reason(void) {
     int dirfd = open(DCU_RESET_REASON_DIR,
                      O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (dirfd < 0) return -1;
@@ -443,8 +435,7 @@ static int write_reset_reason(void)
 
 #endif
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     if (argc != 2 ||
         (strcmp(argv[1], "reboot") != 0 &&
          strcmp(argv[1], "get_reset_reason") != 0 &&

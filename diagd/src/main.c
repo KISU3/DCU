@@ -32,14 +32,12 @@ static int reset_reason;
 
 static int load_reset_reason(void);
 
-static void on_signal(int sig)
-{
+static void on_signal(int sig) {
     (void)sig;
     stopping = 1;
 }
 
-static int send_all(int fd, const char *data, size_t len)
-{
+static int send_all(int fd, const char *data, size_t len) {
     while (len > 0) {
         ssize_t n = send(fd, data, len, MSG_NOSIGNAL);
         if (n < 0) {
@@ -56,8 +54,7 @@ static int send_all(int fd, const char *data, size_t len)
     return 0;
 }
 
-static int remaining_ms(const struct timespec *deadline)
-{
+static int remaining_ms(const struct timespec *deadline) {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) return -1;
 
@@ -68,8 +65,7 @@ static int remaining_ms(const struct timespec *deadline)
     return (int)ms;
 }
 
-static int read_line_timeout(int fd, char *out, size_t cap, int timeout_ms, bool socket_fd)
-{
+static int read_line_timeout(int fd, char *out, size_t cap, int timeout_ms, bool socket_fd) {
     struct timespec deadline;
     if (clock_gettime(CLOCK_MONOTONIC, &deadline) < 0) return -1;
     deadline.tv_sec += timeout_ms / 1000;
@@ -127,8 +123,7 @@ static int read_line_timeout(int fd, char *out, size_t cap, int timeout_ms, bool
     return -1;
 }
 
-static int write_all(int fd, const char *data, size_t len)
-{
+static int write_all(int fd, const char *data, size_t len) {
     while (len > 0) {
         ssize_t n = write(fd, data, len);
         if (n < 0) {
@@ -145,21 +140,18 @@ static int write_all(int fd, const char *data, size_t len)
     return 0;
 }
 
-static bool allowed_peer(const struct sockaddr_in *peer, const char *allow)
-{
+static bool allowed_peer(const struct sockaddr_in *peer, const char *allow) {
     char ip[INET_ADDRSTRLEN];
     return inet_ntop(AF_INET, &peer->sin_addr, ip, sizeof(ip)) &&
            strcmp(ip, allow) == 0;
 }
 
-static bool valid_hello(const char *line)
-{
+static bool valid_hello(const char *line) {
     return strcmp(line, "DCU1 HELLO") == 0 ||
            strcmp(line, "DCU1 HELLO GET_RESET_REASON") == 0;
 }
 
-static int parse_port(const char *text, unsigned short *port)
-{
+static int parse_port(const char *text, unsigned short *port) {
     if (!text || !*text) return -1;
     for (const char *p = text; *p; ++p) {
         if (*p < '0' || *p > '9') return -1;
@@ -177,8 +169,7 @@ static int parse_port(const char *text, unsigned short *port)
 
 static pid_t pending_child = -1;
 
-static void reap_pending_child(void)
-{
+static void reap_pending_child(void) {
     if (pending_child <= 0) return;
 
     int status = 0;
@@ -188,8 +179,7 @@ static void reap_pending_child(void)
 }
 
 /* Never block indefinitely while cleaning up a timed-out helper child. */
-static int terminate_child_bounded(pid_t pid, int timeout_ms)
-{
+static int terminate_child_bounded(pid_t pid, int timeout_ms) {
     if (pid <= 0) return 0;
 
     if (kill(pid, SIGKILL) < 0 && errno != ESRCH) {
@@ -229,8 +219,7 @@ static int terminate_child_bounded(pid_t pid, int timeout_ms)
     return -1;
 }
 
-static int wait_child_bounded(pid_t pid, int *status, int timeout_ms)
-{
+static int wait_child_bounded(pid_t pid, int *status, int timeout_ms) {
     struct timespec deadline;
     if (clock_gettime(CLOCK_MONOTONIC, &deadline) < 0) {
         int saved = errno;
@@ -293,8 +282,7 @@ static int load_reset_reason(void) {
     fprintf(stderr, "diagd: resetreason loaded: %d\n", reset_reason);
     return 0;
 }
-static int process_client(int client_fd, const struct sockaddr_in *peer, const char *allow)
-{
+static int process_client(int client_fd, const struct sockaddr_in *peer, const char *allow) {
     struct timeval timeout = {.tv_sec = 8};
     (void)setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO,
                      &timeout, sizeof(timeout));
@@ -431,8 +419,7 @@ static int process_client(int client_fd, const struct sockaddr_in *peer, const c
     return rc;
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     const char *bind_address = getenv("DIAGD_BIND_ADDRESS");
     const char *allowed_client = getenv("DIAGD_ALLOWED_CLIENT");
     const char *port_text = getenv("DIAGD_PORT");

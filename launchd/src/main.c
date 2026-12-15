@@ -94,8 +94,7 @@ static const struct app_config *const app_registry[] = {
 
 static size_t app_count;
 
-static int resolve_sibling_executable(char *path, size_t path_size, const char *name)
-{
+static int resolve_sibling_executable(char *path, size_t path_size, const char *name) {
     ssize_t length = readlink("/proc/self/exe", path, path_size - 1U);
     if (length < 0) return -1;
     if ((size_t)length >= path_size - 1U) {
@@ -127,8 +126,7 @@ static int monitor_timer_fd = -1;
 static struct managed_app *managed_apps;
 static bool shutting_down;
 
-static void log_errno(const char *operation, const char *app_name)
-{
+static void log_errno(const char *operation, const char *app_name) {
     if (app_name != NULL) {
         fprintf(stderr, "launchd: %s for %s: %s\n",
                 operation, app_name, strerror(errno));
@@ -137,8 +135,7 @@ static void log_errno(const char *operation, const char *app_name)
     }
 }
 
-static int add_epoll_fd(int fd)
-{
+static int add_epoll_fd(int fd) {
     struct epoll_event event = {
         .events = EPOLLIN,
         .data.fd = fd
@@ -147,8 +144,7 @@ static int add_epoll_fd(int fd)
     return epoll_ctl(epoll_fd, EPOLL_CTL_ADD, fd, &event);
 }
 
-static int remove_epoll_fd(int fd)
-{
+static int remove_epoll_fd(int fd) {
     if (fd < 0) {
         return 0;
     }
@@ -160,8 +156,7 @@ static int remove_epoll_fd(int fd)
     return 0;
 }
 
-static int create_timer(unsigned int delay_ms)
-{
+static int create_timer(unsigned int delay_ms) {
     int fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
     if (fd < 0) {
         return -1;
@@ -181,8 +176,7 @@ static int create_timer(unsigned int delay_ms)
     return fd;
 }
 
-static void report_child_error(int fd, enum child_setup_stage stage, int error_number)
-{
+static void report_child_error(int fd, enum child_setup_stage stage, int error_number) {
     const struct child_error error = {
         .stage = (int)stage,
         .error_number = error_number
@@ -203,15 +197,13 @@ static void report_child_error(int fd, enum child_setup_stage stage, int error_n
     }
 }
 
-static void child_fail(int error_fd, enum child_setup_stage stage)
-{
+static void child_fail(int error_fd, enum child_setup_stage stage) {
     int saved_errno = errno;
     report_child_error(error_fd, stage, saved_errno);
     _exit(127);
 }
 
-static int reset_child_signal_state(void)
-{
+static int reset_child_signal_state(void) {
     sigset_t empty_set;
     if (sigemptyset(&empty_set) < 0 ||
         sigprocmask(SIG_SETMASK, &empty_set, NULL) < 0) {
@@ -234,8 +226,7 @@ static int reset_child_signal_state(void)
     return 0;
 }
 
-static int redirect_one(const char *path, int target_fd, int flags)
-{
+static int redirect_one(const char *path, int target_fd, int flags) {
     if (path == NULL) {
         return 0;
     }
@@ -258,8 +249,7 @@ static int redirect_one(const char *path, int target_fd, int flags)
     return 0;
 }
 
-static int close_unneeded_fds(int preserved_fd)
-{
+static int close_unneeded_fds(int preserved_fd) {
 #ifdef SYS_close_range
     bool first_ok = syscall(SYS_close_range, 3U,
                             (unsigned int)preserved_fd - 1U, 0U) == 0;
@@ -291,8 +281,7 @@ static int close_unneeded_fds(int preserved_fd)
     return 0;
 }
 
-static void child_exec(const struct app_config *config, int error_fd)
-{
+static void child_exec(const struct app_config *config, int error_fd) {
     if (reset_child_signal_state() < 0) {
         child_fail(error_fd, CHILD_STAGE_SIGNAL_STATE);
     }
@@ -327,8 +316,7 @@ static void child_exec(const struct app_config *config, int error_fd)
     child_fail(error_fd, CHILD_STAGE_EXEC);
 }
 
-static const char *stage_name(int stage)
-{
+static const char *stage_name(int stage) {
     switch (stage) {
     case CHILD_STAGE_SIGNAL_STATE: return "signal state";
     case CHILD_STAGE_STDIO: return "standard I/O setup";
@@ -341,8 +329,7 @@ static const char *stage_name(int stage)
     }
 }
 
-static int read_exec_result(int fd, struct child_error *child_error)
-{
+static int read_exec_result(int fd, struct child_error *child_error) {
     size_t received = 0U;
     char *destination = (char *)child_error;
 
@@ -365,24 +352,21 @@ static int read_exec_result(int fd, struct child_error *child_error)
 
 static int start_app(struct managed_app *app);
 
-static int open_pidfd(pid_t pid)
-{
+static int open_pidfd(pid_t pid) {
     return (int)syscall(SYS_pidfd_open, pid, 0U);
 }
 
 struct process_match { pid_t pid; int pidfd; };
 struct process_matches { struct process_match *items; size_t count; };
 
-static void close_matches(struct process_matches *matches)
-{
+static void close_matches(struct process_matches *matches) {
     for (size_t i = 0; i < matches->count; ++i) close(matches->items[i].pidfd);
     free(matches->items);
     matches->items = NULL;
     matches->count = 0U;
 }
 
-static int pidfd_alive(int fd)
-{
+static int pidfd_alive(int fd) {
     struct pollfd pfd = { .fd = fd, .events = POLLIN };
     int rc;
     do { rc = poll(&pfd, 1U, 0); } while (rc < 0 && errno == EINTR);
@@ -390,8 +374,7 @@ static int pidfd_alive(int fd)
 }
 
 /* Match exact executable identity, not comm/argv; pidfd prevents PID-reuse kills. */
-static int find_app_processes(const struct app_config *config, struct process_matches *matches)
-{
+static int find_app_processes(const struct app_config *config, struct process_matches *matches) {
     struct stat target;
     if (stat(config->path, &target) < 0) return -1;
     DIR *dir = opendir("/proc");
@@ -487,8 +470,7 @@ static int find_app_processes(const struct app_config *config, struct process_ma
     return 0;
 }
 
-static void kill_matches(struct process_matches *matches, const char *name)
-{
+static void kill_matches(struct process_matches *matches, const char *name) {
     for (size_t i = 0; i < matches->count; ++i) {
         if (syscall(SYS_pidfd_send_signal, matches->items[i].pidfd,
                     SIGKILL, NULL, 0U) < 0 && errno != ESRCH)
@@ -496,8 +478,7 @@ static void kill_matches(struct process_matches *matches, const char *name)
     }
 }
 
-static void monitor_apps(void)
-{
+static void monitor_apps(void) {
     for (size_t i = 0; i < app_count; ++i) {
         struct managed_app *app = &managed_apps[i];
         struct process_matches matches = {0};
@@ -546,8 +527,7 @@ static void monitor_apps(void)
     }
 }
 
-static int create_monitor_timer(void)
-{
+static int create_monitor_timer(void) {
     int fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
     if (fd < 0) return -1;
     struct itimerspec timer = {0};
@@ -559,8 +539,7 @@ static int create_monitor_timer(void)
     return fd;
 }
 
-static int reap_pidfd(struct managed_app *app)
-{
+static int reap_pidfd(struct managed_app *app) {
     siginfo_t info;
     memset(&info, 0, sizeof(info));
     if (waitid((idtype_t)P_PIDFD, (id_t)app->pidfd, &info, WEXITED) < 0) {
@@ -595,8 +574,7 @@ static int reap_pidfd(struct managed_app *app)
     return 0;
 }
 
-static int start_app_once(struct managed_app *app)
-{
+static int start_app_once(struct managed_app *app) {
     int error_pipe[2];
     if (pipe2(error_pipe, O_CLOEXEC) < 0) {
         log_errno("pipe2", app->config->name);
@@ -671,8 +649,7 @@ static int start_app_once(struct managed_app *app)
     return 0;
 }
 
-static int start_app(struct managed_app *app)
-{
+static int start_app(struct managed_app *app) {
     int result = start_app_once(app);
     if (result < 0) {
         app->retry_ticks = 10U;
@@ -682,8 +659,7 @@ static int start_app(struct managed_app *app)
     return result;
 }
 
-static void begin_shutdown(void)
-{
+static void begin_shutdown(void) {
     if (shutting_down) {
         return;
     }
@@ -724,8 +700,7 @@ static void begin_shutdown(void)
     }
 }
 
-static bool all_apps_stopped(void)
-{
+static bool all_apps_stopped(void) {
     for (size_t i = 0; i < app_count; ++i) {
         if (managed_apps[i].running) {
             return false;
@@ -734,15 +709,13 @@ static bool all_apps_stopped(void)
     return true;
 }
 
-static void handle_child_exit(struct managed_app *app)
-{
+static void handle_child_exit(struct managed_app *app) {
     fprintf(stderr, "launchd: %s (pid %ld) exited\n",
             app->config->name, (long)app->pid);
     (void)reap_pidfd(app);
 }
 
-static int initialize_signals(void)
-{
+static int initialize_signals(void) {
     sigset_t mask;
     sigemptyset(&mask);
     sigaddset(&mask, SIGTERM);
@@ -760,8 +733,7 @@ static int initialize_signals(void)
     return add_epoll_fd(signal_fd);
 }
 
-static void handle_signal_events(void)
-{
+static void handle_signal_events(void) {
     struct signalfd_siginfo info;
 
     for (;;) {
@@ -778,8 +750,7 @@ static void handle_signal_events(void)
     }
 }
 
-int main(void)
-{
+int main(void) {
     if (resolve_sibling_executable(diagd_path, sizeof(diagd_path), "diagd") < 0) {
         log_errno("resolve sibling diagd executable", NULL);
         return EXIT_FAILURE;
