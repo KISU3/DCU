@@ -50,3 +50,9 @@
 - 공식 Windows GET_RESET_REASON 인증 조회가 `RESET_REASON 1`을 반환해 재부팅 원인의 end-to-end 전달을 확인했다. 현재 확인된 운영 클라이언트 조회는 1회이며, 동일 프로세스 메모리 값의 반복 조회 일관성은 추가 검증 항목으로 남긴다.
 - systemd capability drop-in은 helper의 replay nonce atomic update에 필요한 `CAP_CHOWN`을 포함해야 한다. host-specific drop-in이 CapabilityBoundingSet을 재설정하는 경우 effective 설정을 확인해 누락이 없도록 한다.
 - 실제 reboot 테스트는 사용자 명시 승인 후에만 수행하며, 비밀값·실제 주소·계정·호스트 식별자는 로그와 공개 토픽에 기록하지 않는다.
+
+## C 함수 정의 서식
+
+- 함수 정의의 반환형, 함수명, 매개변수 목록은 가능한 한 한 줄에 작성하고 여는 중괄호는 다음 줄에 둔다. 예외적으로 한 줄 길이가 과도해지는 경우는 가독성을 우선한다.
+- 함수 본문과 제어 흐름은 서식 정리 과정에서 변경하지 않는다.
+- VS Code Sticky Scroll은 함수 정의의 구조를 표시하는 편집기 기능이며, 서식 정리만으로 동작이 보장되는 것은 아니다.
