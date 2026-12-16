@@ -118,3 +118,16 @@ launchd가 `fork()`로 만든 자식 프로세스의 초기화 및 `execve()` �
 - 최근 Windows 인증 GET_RESET_REASON은 `RESET_REASON 0`을 반환했다. 현재 운영 프로세스의 값이 0이라는 사실만 확인됐으며, 원인을 marker 기록·소비·바이너리 버전 중 하나로 단정하지 않는다.
 - 기존 SSH 키와 StrictHostKeyChecking을 사용한 접속은 TCP 이후 SSH banner exchange timeout으로 실패했다. 운영 바이너리 확인과 배포는 아직 미완료다.
 - 운영 반영 절차는 SSH 경로 복구 → 운영 바이너리 및 compile-time helper/state 경로 확인 → main 최신 커밋 빌드 → helper/diagd 원자 배포 → 서비스 재시작 → 승인된 실제 reboot → Windows GET_RESET_REASON 1 확인 순서로 한다. 이 검증이 끝나기 전에는 운영 수정 완료로 간주하지 않는다.
+
+
+## 2026-12-16 운영 listener-ready 수정본 배포 완료
+
+- PR #16의 listener-ready resetreason 소비 수정이 포함된 GitHub main 커밋 `13c40756f3f38a3215a966fc50f63c034f5ca293`을 운영 배포 기준으로 사용했다.
+- Ubuntu 격리 작업 트리에서 운영 CMake 설정을 재현해 diagd와 setuid helper를 RelWithDebInfo로 빌드했다. 실제 reboot compile 옵션은 기존 운영과 동일하게 ON으로 유지하고, helper·secret·replay·resetreason compile-time 경로도 기존 /opt/dcu 운영 경로와 일치시켰다.
+- diagd protocol self-test 통과, root 실행 CTest 2/2 통과를 확인했다.
+- 기존 운영 바이너리를 root 전용 rollback 보관 위치에 보존한 뒤 diagd와 helper를 같은 파일시스템 내 임시 파일에서 원자 교체했다. launchd와 systemd unit은 변경하지 않았다.
+- helper 소유권/모드는 `root:dcu-diagd 4750`, diagd는 `root:root 0755`로 확인했다.
+- `dcu.service` 재시작 후 active/enabled, launchd → diagd 프로세스, TCP listener를 확인했다. Windows DPAPI 인증 GET_RESET_REASON BAT는 `RESET_REASON 0`, 종료 코드 0을 반환했다.
+- 운영 바이너리와 helper의 배포 후 SHA-256을 확인했다. root 전용 rollback 사본은 회귀 검증이 끝날 때까지 보존한다.
+- 이번 배포에서는 실제 시스템 reboot를 수행하지 않았다. 따라서 수정본의 운영 설치와 서비스 기동/인증 조회는 확인됐지만, 실제 reboot 후 marker 1이 보존되어 첫 조회에서 `RESET_REASON 1`이 반환되는 end-to-end 검증은 별도 승인 후 남아 있다.
+- 공개 기록에는 실제 접속 주소, 계정명, 호스트명, 개인키 경로 및 인증 비밀값을 포함하지 않는다.
