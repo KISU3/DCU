@@ -171,3 +171,12 @@ systemd unit, drop-in, 실행 경로, 계정, capability, sandbox 또는 환경 
 - `/opt/dcu/config/diagd.env`와 `diagd.key`는 각각 `root:root 0640`, `root:root 0600`; replay 디렉터리는 `root:root 0700`, resetreason 디렉터리는 `root:root`이며 group/other 쓰기가 없었다. 설정 값과 secret 내용은 조회·기록하지 않았다.
 - 기존 운영 CMake cache는 `RelWithDebInfo`, `DIAGD_HELPER_ENABLE_REAL_REBOOT=ON`, helper/secret/replay/resetreason compile-time 경로 모두 `/opt/dcu` 아래로 지정되어 있었다.
 - `/opt/dcu/src`는 이전 main 커밋의 root 소유 checkout이므로 이번 작업의 개발 소스 반영 대상으로 사용하지 않는다. 운영 설정·상태 파일과 기존 빌드/rollback 자료를 보존하고, 최신 소스는 격리 checkout에서 별도 빌드한다.
+
+
+## 13. 2026-12-17 full-source rewrite 운영 배포 확인
+
+- main merge commit `d2a4b2cd7780aea1c935d668f80fefe279dfcf02`의 소스 기준으로 운영 바이너리를 갱신했다.
+- 운영 CMake cache는 `RelWithDebInfo`, `DIAGD_HELPER_ENABLE_REAL_REBOOT=ON`을 유지했다. helper/secret/replay/resetreason의 운영 경로는 기존 `/opt/dcu` 배치 설정을 보존했다. secret 내용과 상태 파일 내용은 조회·기록하지 않았다.
+- 배포된 바이너리 권한은 launchd/diagd `root:root 0755`, privileged helper `root:dcu-diagd 4750`이다. 기존 바이너리 백업은 root 전용 상태 디렉터리에 보존했다. 상세 백업·해시는 날짜별 로그를 참조한다.
+- 배포 후 `systemd-analyze verify` 성공, `dcu.service` 재시작 후 active/enabled, launchd → diagd 프로세스 트리, TCP 47000 listener LISTEN, journal의 resetreason startup 및 authenticated listener 로그를 확인했다.
+- 이 운영 확인은 바이너리 배포와 서비스 시작 상태 검증이다. 실제 reboot 동작 검증이나 Windows 클라이언트의 end-to-end 인증 조회를 이번 배포에서 수행한 것은 아니다.
