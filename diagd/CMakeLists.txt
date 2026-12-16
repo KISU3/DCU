@@ -39,22 +39,22 @@ if(BUILD_TESTING)
  target_compile_options(dcu-diagd-reboot-helper-test PRIVATE -Wall -Wextra -Wpedantic)
  add_test(NAME diagd_resetreason_helper COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_resetreason_helper.sh" "$<TARGET_FILE:dcu-diagd-reboot-helper-test>" "${CMAKE_CURRENT_BINARY_DIR}/resetreason-helper-test")
  set_tests_properties(diagd_resetreason_helper PROPERTIES SKIP_RETURN_CODE 77)
- add_executable(diagd-resetreason-startup-test \${DIAGD_SERVER_SOURCES})
+ add_executable(diagd-resetreason-startup-test ${DIAGD_SERVER_SOURCES})
  target_compile_definitions(diagd-resetreason-startup-test PRIVATE HELPER_PATH="$<TARGET_FILE:dcu-diagd-reboot-helper-test>")
  target_compile_options(diagd-resetreason-startup-test PRIVATE -Wall -Wextra -Wpedantic)
- add_test(NAME diagd_resetreason_startup COMMAND bash "\${CMAKE_CURRENT_SOURCE_DIR}/tests/test_resetreason_startup.sh" "$<TARGET_FILE:diagd-resetreason-startup-test>" "\${CMAKE_CURRENT_BINARY_DIR}/resetreason-helper-test")
+ add_test(NAME diagd_resetreason_startup COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_resetreason_startup.sh" "$<TARGET_FILE:diagd-resetreason-startup-test>" "${CMAKE_CURRENT_BINARY_DIR}/resetreason-helper-test")
  set_tests_properties(diagd_resetreason_startup PROPERTIES SKIP_RETURN_CODE 77 DEPENDS diagd_resetreason_helper RESOURCE_LOCK resetreason-helper-test)
- add_executable(dcu-diagd-auth-replay-test-helper \${DIAGD_HELPER_SOURCES})
+ add_executable(dcu-diagd-auth-replay-test-helper ${DIAGD_HELPER_SOURCES})
  target_link_libraries(dcu-diagd-auth-replay-test-helper PRIVATE OpenSSL::Crypto)
  target_compile_definitions(dcu-diagd-auth-replay-test-helper PRIVATE
-  SECRET_FILE="\${CMAKE_CURRENT_BINARY_DIR}/auth-replay-test/diagd.key"
-  REPLAY_DIR="\${CMAKE_CURRENT_BINARY_DIR}/auth-replay-test/replay"
-  DCU_RESET_REASON_DIR="\${CMAKE_CURRENT_BINARY_DIR}/auth-replay-test/resetreason")
+  SECRET_FILE="${CMAKE_CURRENT_BINARY_DIR}/auth-replay-test/diagd.key"
+  REPLAY_DIR="${CMAKE_CURRENT_BINARY_DIR}/auth-replay-test/replay"
+  DCU_RESET_REASON_DIR="${CMAKE_CURRENT_BINARY_DIR}/auth-replay-test/resetreason")
  target_compile_options(dcu-diagd-auth-replay-test-helper PRIVATE -Wall -Wextra -Wpedantic)
  add_test(NAME diagd_auth_replay_integration
-  COMMAND python3 "\${CMAKE_CURRENT_SOURCE_DIR}/tests/test_auth_replay.py"
+  COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_auth_replay.py"
    "$<TARGET_FILE:dcu-diagd-auth-replay-test-helper>"
-   "\${CMAKE_CURRENT_BINARY_DIR}/auth-replay-test")
+   "${CMAKE_CURRENT_BINARY_DIR}/auth-replay-test")
  set_tests_properties(diagd_auth_replay_integration PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 15 RESOURCE_LOCK auth-replay-test)
  add_test(NAME diagd_protocol_self_test COMMAND diagd --self-test)
 endif()
