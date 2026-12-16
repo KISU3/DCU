@@ -10,6 +10,8 @@
 - Child signal-state, standard-I/O, working-directory, credentials, and file-descriptor setup.
 - 100ms process monitoring, duplicate-instance recovery, and graceful daemon shutdown.
 - A C-based static application registry; diagd is currently registered.
+- Internal implementation split across `child.c`, `proc_scan.c`, and `supervisor.c`; shared internal contracts are in `launchd_internal.h`.
+- CTest lifecycle coverage for startup, duplicate-instance recovery, and graceful shutdown.
 
 ## Configure a managed process
 
@@ -22,6 +24,7 @@ A `NULL` standard-I/O path inherits the corresponding daemon stream. The standar
 ```sh
 cmake -S . -B build
 cmake --build build
+ctest --test-dir build --output-on-failure
 ```
 
 The daemon requires Linux 5.3 or newer with `pidfd_open()` support.
