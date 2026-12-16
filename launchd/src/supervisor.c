@@ -57,8 +57,9 @@ int reap_pidfd(struct managed_app *app) {
         if (saved_errno == EINVAL || saved_errno == ENOSYS) {
             int status;
             pid_t result;
-            do { result = waitpid(app->pid, &status, 0); }
-            while (result < 0 && errno == EINTR);
+            do {
+                result = waitpid(app->pid, &status, 0);
+            } while (result < 0 && errno == EINTR);
             if (result != app->pid) {
                 if (result >= 0) errno = ECHILD;
                 log_errno("waitpid fallback", app->config->name);
