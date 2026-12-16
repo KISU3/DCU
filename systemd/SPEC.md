@@ -13,10 +13,10 @@
 |---|---|
 | `dcu.service` | /opt/dcu 통합 런타임을 실행하는 현재 운영 기준 unit |
 | `dcu-launchd.service` | 이전 /usr/local/libexec 배치 및 제한 권한 모델의 legacy unit |
-| `dcu.service.d/20-opt-state.conf` | /opt/dcu/state writable path 설정 |
-| `dcu.service.d/30-helper-capabilities.conf` | helper에 필요한 capability bounding set 설정 |
+| `dcu.service.d/20-opt-state.conf` | 저장소에 남아 있는 과거 writable path drop-in |
+| `dcu.service.d/30-helper-capabilities.conf` | 저장소에 남아 있는 과거 capability drop-in |
 
-저장소에는 현재 `dcu.service`와 legacy `dcu-launchd.service`가 동시에 존재한다. 운영 이력 `topic/opt-dcu-runtime.md`에는 실제 호스트를 단일 `dcu.service`로 전환했다고 기록되어 있다. 저장소 파일의 존재와 운영 호스트의 설치/활성화 상태는 서로 다른 사실이다. legacy 파일 제거 여부는 별도 정리 작업으로 다룬다.
+저장소에는 `dcu.service`, legacy `dcu-launchd.service`, 과거 drop-in 파일이 남아 있다. 그러나 `topic/opt-dcu-runtime.md`의 2026-12-16 운영 전환 기록은 drop-in 없는 단일 `/etc/systemd/system/dcu.service` 구성을 확인했다. 저장소에 legacy 파일이 존재한다는 사실을 운영 활성 상태로 해석하지 않는다. 이 문서 갱신 시점의 운영 상태를 새로 조회한 것은 아니다.
 
 ## 3. 현재 통합 unit: dcu.service
 
@@ -75,7 +75,20 @@ CapabilityBoundingSet을 `CAP_SYS_BOOT CAP_SETUID CAP_SETGID CAP_CHOWN`으로 �
 
 이 권한 모델은 setuid reboot helper의 privilege transition을 허용하는 현재 `dcu.service` 모델과 다르다. 두 unit을 동시에 enable하여 같은 런타임을 중복 실행하지 않는다. 현재 운영 이력은 `dcu.service` 단일 실행을 기준으로 한다.
 
-## 6. 경로 및 운영 상태
+## 6. 운영 계약 및 배포 불변조건
+
+운영 기준은 `topic/opt-dcu-runtime.md`에 기록된 2026-12-16 전환 결과다. 이는 해당 시점의 확인 기록이며 현재 호스트 상태를 실시간 보증하지 않는다.
+
+- 운영 unit은 `/etc/systemd/system/dcu.service` 하나이며 `ExecStart=/opt/dcu/bin/launchd`다. `dcu-launchd.service`와 과거 drop-in은 저장소에 남아 있지만 운영에서는 제거된 것으로 기록되어 있다.
+- `User=Group=dcu-diagd`, `WorkingDirectory=/opt/dcu/bin`, `EnvironmentFile=-/opt/dcu/config/diagd.env`를 사용한다. host별 bind/allow-list 값은 해당 로컬 환경 파일에만 둔다.
+- 운영 로그는 journald를 기본으로 사용한다. writable state 경로는 `/opt/dcu/state`로 제한한다.
+- helper의 setuid privilege transition을 위해 `NoNewPrivileges=no`를 유지한다. `CapabilityBoundingSet`은 `CAP_SYS_BOOT CAP_SETUID CAP_SETGID CAP_CHOWN`으로 제한하고 `AmbientCapabilities`는 비운다. 이 권한은 helper 소유권·mode와 함께 검증해야 한다.
+- `PrivateTmp`, `PrivateDevices`, `ProtectSystem`, `ProtectHome`, kernel/control-group 보호, `RestrictAddressFamilies` 등 unit sandbox 설정을 임의로 완화하지 않는다. 변경 시 실제 helper 동작과 필요한 경로 접근을 함께 검증한다.
+- `Restart=on-failure`, `RestartSec=2`, `TimeoutStopSec=10s`, `KillMode=mixed`, `UMask=0077`을 현재 unit 계약으로 유지한다.
+- 배포 시 새 unit과 legacy unit을 동시에 enable/start하지 않는다. 교체 전 rollback을 확보하고 `systemd-analyze verify`, `systemctl cat/show`, `is-enabled`, `is-active` 및 실제 process tree를 별도로 확인한다.
+- 운영 서비스 정지·재시작, capability/ownership 변경 및 실제 reboot는 사용자의 승인 범위에 따라 수행한다. unit 문서 갱신만으로 운영 변경을 수행한 것으로 간주하지 않는다.
+
+## 7. 경로 및 운영 상태
 
 저장소의 현재 통합 unit은 /opt 경로를 사용한다. `topic/opt-dcu-runtime.md`의 운영 전환 기록에 따르면 바이너리는 `/opt/dcu/bin`, 설정은 `/opt/dcu/config`, 상태는 `/opt/dcu/state`, 소스 및 빌드는 `/opt/dcu/src`, `/opt/dcu/build`에 배치한다.
 
@@ -91,7 +104,7 @@ systemd-analyze verify /etc/systemd/system/dcu.service
 
 저장소 unit 내용만으로 현재 운영 호스트의 active/enabled 상태, drop-in 유무, 실행 프로세스 또는 helper capability를 단정하지 않는다.
 
-## 7. 보안 및 운영 원칙
+## 8. 보안 및 운영 원칙
 
 - 실제 host별 bind/allow-list 주소 및 secret은 저장소 unit에 넣지 않고 로컬 EnvironmentFile 또는 보호된 설정에 둔다.
 - secret, key, 개인 접속 정보 및 host 고유 식별값을 unit 문서/로그에 기록하지 않는다.
@@ -101,7 +114,7 @@ systemd-analyze verify /etc/systemd/system/dcu.service
 - 운영 unit 교체 시 기존 서비스와 새 서비스를 동시에 실행하지 않으며, rollback 경로를 확보한다.
 - 서비스 정지, 삭제, 권한 변경은 영향 범위를 확인하고 승인받는다.
 
-## 8. 저장소 정합성 및 후속 정리
+## 9. 저장소 정합성 및 후속 정리
 
 현재 저장소에는 legacy `dcu-launchd.service`와 drop-in 파일이 남아 있다. 운영 토픽은 단일 `dcu.service` 및 drop-in 제거를 기록하므로 저장소와 운영 기록 사이에 정합성 차이가 있다. 이 SPEC은 그 차이를 숨기지 않는다. 별도 정리 작업에서 다음을 확인한다.
 
@@ -111,6 +124,6 @@ systemd-analyze verify /etc/systemd/system/dcu.service
 4. 불필요 파일 삭제 전 운영 rollback 필요성 확인
 5. 최종 저장소 unit과 운영 effective unit 일치 검증
 
-## 9. 변경 규칙
+## 10. 변경 규칙
 
 systemd unit, drop-in, 실행 경로, 계정, capability, sandbox 또는 환경 설정이 바뀌면 이 SPEC을 같은 변경에서 갱신한다. 저장소 정의와 운영 호스트의 effective 설정을 구분하고, systemd syntax 검증과 실제 서비스 상태 확인 결과를 별도로 기록한다.
