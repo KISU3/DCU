@@ -35,4 +35,5 @@ bool allowed_peer(const struct sockaddr_in *,const char *);
 bool valid_hello(const char *);
 int parse_port(const char *,unsigned short *);
 int load_reset_reason(void), process_client(int,const struct sockaddr_in *,const char *);
+void reap_pending_child(void);
 #endif
