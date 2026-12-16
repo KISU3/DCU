@@ -8,10 +8,6 @@
 
 `diagd`는 Linux에서 TCP 기반의 인증된 관리 요청을 처리하는 데몬이다. 현재 지원 명령은 시스템 재부팅 요청과 reset reason 조회다. diagd는 TCP 연결·allow-list·프레임 중계·helper 프로세스 수명 관리를 담당하고, HMAC 인증·nonce 재전송 방지·resetreason 상태 파일 접근·실제 reboot syscall은 별도 privileged helper에 위임한다.
 
-- systemd는 launchd를 시작·감독한다.
-- launchd는 정적 등록된 diagd 프로세스를 시작·감독한다.
-- diagd는 외부 클라이언트와 통신하고 helper를 실행한다.
-- `dcu-diagd-reboot-helper`는 허용된 고정 action만 수행한다.
 - Windows BAT 도구는 DPAPI(CurrentUser)로 보호한 32바이트 secret을 사용한다.
 
 diagd는 자체적으로 systemd나 launchd의 책임을 대체하지 않으며, 임의 셸 명령을 실행하는 범용 원격 관리 인터페이스를 제공하지 않는다.
