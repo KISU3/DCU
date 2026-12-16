@@ -102,9 +102,19 @@ int load_reset_reason(void) {
     reset_reason_valid = false;
 
     int p[2] = {-1, -1};
-    if (pipe2(p, O_CLOEXEC) < 0) { perror("diagd: resetreason helper pipe"); reset_reason = 0; return -1; }
+    if (pipe2(p, O_CLOEXEC) < 0) {
+        perror("diagd: resetreason helper pipe");
+        reset_reason = 0;
+        return -1;
+    }
     pid_t pid = fork();
-    if (pid < 0) { perror("diagd: resetreason helper fork"); close(p[0]); close(p[1]); reset_reason = 0; return -1; }
+    if (pid < 0) {
+        perror("diagd: resetreason helper fork");
+        close(p[0]);
+        close(p[1]);
+        reset_reason = 0;
+        return -1;
+    }
     if (pid == 0) {
         if (dup2(p[1], STDOUT_FILENO) < 0) _exit(126);
         close(p[0]); close(p[1]);
@@ -122,7 +132,11 @@ int load_reset_reason(void) {
     }
     if (!strcmp(result, "RESET_REASON 1")) reset_reason = 1;
     else if (!strcmp(result, "RESET_REASON 0")) reset_reason = 0;
-    else { fputs("diagd: invalid resetreason helper response; using 0\n", stderr); reset_reason = 0; return -1; }
+    else {
+        fputs("diagd: invalid resetreason helper response; using 0\n", stderr);
+        reset_reason = 0;
+        return -1;
+    }
     reset_reason_valid = true;
     fprintf(stderr, "diagd: resetreason loaded: %d\n", reset_reason);
     return 0;
