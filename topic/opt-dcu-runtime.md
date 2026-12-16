@@ -15,6 +15,17 @@ Ubuntu의 DCU 실행·설정·상태·빌드 파일을 `/opt/dcu`로 단일화�
 
 실행 파일은 서로 같은 `bin` 디렉터리에 둔다. launchd는 `/proc/self/exe`를 기준으로 sibling `diagd`를 찾으므로 별도 경로 설정 없이 `/opt/dcu/bin/diagd`를 실행한다.
 
+## 런타임 아키텍처
+
+```text
+systemd (dcu.service)
+  └─ launchd
+       └─ diagd
+            └─ dcu-diagd-reboot-helper (요청 시)
+```
+
+이 전체 프로세스 토폴로지는 이 토픽에서 한 번만 정의한다. 각 모듈의 `SPEC.md`는 해당 모듈 내부 책임과 동작만 설명하고, 다른 모듈의 역할이나 전체 실행 트리를 반복하지 않는다.
+
 ## 프로세스 및 권한
 
 - systemd의 단일 `dcu.service`가 `/opt/dcu/bin/launchd`를 실행한다.
