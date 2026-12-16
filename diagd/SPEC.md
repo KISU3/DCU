@@ -36,6 +36,11 @@ diagd는 자체적으로 systemd나 launchd의 책임을 대체하지 않으며,
 | `tools/install-diagd-security.sh` | legacy helper/security 설치 경로 |
 | `tools/dcu-diagd-set-secret` | root 권한으로 secret을 설치하는 전용 도구 |
 | `tools/.gitignore` | 로컬 secret 및 생성물의 추적 방지 |
+| `deploy/dcu-diagd-test.service` | legacy DCU-REBOOT-V1 시험용 diagd unit; 현재 배포에 사용하지 않음 |
+| `deploy/dcu-reboot.service` | legacy DCU-REBOOT-V1 systemd reboot helper unit; 현재 helper 구조에서 사용하지 않음 |
+| `deploy/sudoers.dcu-reboot.template` | legacy DCU-REBOOT-V1 sudoers 예시; 설치 금지, 현재 고정 helper 권한 모델과 무관 |
+
+`deploy/` 아래 세 파일과 `AUTHENTICATED-REBOOT.md`는 폐기된 DCU-REBOOT-V1 대안의 이력 보존 자료다. 현재 DCU1 helper 배포에 설치하거나 활성화하지 않는다.
 
 서버 처리, privileged helper 인증, 상태 파일 처리를 별도 컴파일 단위로 분리한다. 분리는 내부 책임만 바꾸며 DCU1 wire protocol, helper action 이름, Windows BAT 입력/응답 계약은 유지한다.
 
