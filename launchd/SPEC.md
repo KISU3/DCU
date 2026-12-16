@@ -24,10 +24,10 @@ launchd는 Linux에서 코드에 정적으로 등록된 애플리케이션을 �
 | `CMakeLists.txt` | Linux 전용 C11 실행 파일 및 CTest 구성 |
 | `SPEC.md` | 현재 구현 명세 |
 
-CMake는 최소 3.16, C11, GNU 확장을 사용하며 `-Wall -Wextra -Wpedantic`을 적용한다. 외부 라이브러리 링크 설정은 없다. CTest의 `launchd_supervisor_lifecycle`은 별도 임시 디렉터리에 launchd와 fake diagd를 복사해 프로세스 시작, 중복 인스턴스 전체 종료 후 단일 복구, SIGTERM shutdown을 검증한다. 빌드 예:
+CMake는 최소 3.16, C11, GNU 확장을 사용하며 `-Wall -Wextra -Wpedantic`을 적용한다. 외부 라이브러리 링크 설정은 없다. `LAUNCHD_OUTPUT_DIRECTORY` cache 경로로 runtime 바이너리 출력 위치를 지정할 수 있으며, 운영 빌드는 `/opt/dcu/bin`으로 지정해 diagd sibling 경로 계약을 만족시킨다. CTest의 `launchd_supervisor_lifecycle`은 별도 임시 디렉터리에 launchd와 fake diagd를 복사해 프로세스 시작, 중복 인스턴스 전체 종료 후 단일 복구, SIGTERM shutdown을 검증한다. 빌드 예:
 
 ```sh
-cmake -S launchd -B build/launchd
+cmake -S launchd -B build/launchd -DLAUNCHD_OUTPUT_DIRECTORY=build/launchd
 cmake --build build/launchd --parallel
 ```
 
