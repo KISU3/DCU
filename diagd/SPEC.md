@@ -45,6 +45,7 @@ diagd는 자체적으로 systemd나 launchd의 책임을 대체하지 않으며,
 - `diagd`와 `dcu-diagd-reboot-helper`는 동일한 runtime output directory에 생성한다.
 - OpenSSL Crypto가 필요하다.
 - 컴파일 경고 옵션은 `-Wall -Wextra -Wpedantic`이다.
+- 모든 C 소스는 저장소 `RULES.md`의 K&R 중괄호 배치 규칙을 따른다.
 - diagd의 기본 helper 경로는 `/usr/libexec/dcu-diagd-reboot-helper`이며 CMake의 `DIAGD_HELPER_PATH`로 변경한다.
 - CMake cache 설정은 `DIAGD_OUTPUT_DIRECTORY`, `DIAGD_HELPER_PATH`, `DIAGD_SECRET_FILE`, `DIAGD_REPLAY_DIR`, `DIAGD_RESET_REASON_DIR`이다.
 - `DIAGD_ENABLE_REAL_REBOOT`은 deprecated 호환 옵션이며 실제 효과가 없다. 실제 reboot syscall은 helper 타깃의 `DIAGD_HELPER_ENABLE_REAL_REBOOT` 및 `DCU_ENABLE_REAL_REBOOT`으로만 제어한다. 배포 시 helper 옵션을 반드시 확인한다.
