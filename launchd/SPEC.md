@@ -207,6 +207,18 @@ shutdown timer 생성/등록에 실패하면 자식에 SIGKILL을 즉시 보내�
 
 기존 main 검증 이력(2026-12-15)은 시작 실패 backoff와 자식 종료 backoff를 격리 테스트로 확인했다. 테스트하지 않은 경로를 통과로 간주하지 않는다.
 
+## 12. 모듈 경계 및 프로세스 시작 아키텍처
+
+launchd의 외부 계약은 정적 앱 registry에 등록된 실행 파일을 시작하고, 추적 가능한 자식의 생명주기를 관리하는 것이다. 현재 registry는 diagd 하나다.
+
+- launchd는 diagd의 TCP 프로토콜, 인증, resetreason 데이터 의미를 해석하지 않는다.
+- fork 직후 오류 pipe는 자식의 setup/exec 결과만 전달한다. 런타임 명령 채널이나 diagd와의 일반 IPC로 사용하지 않는다.
+- 데이터 없는 EOF는 정상 자식 경로에서 exec 전환을 의미하지만 생존을 보장하지 않는다. 실행 이후 종료 감시는 pidfd/epoll 및 wait 계열이 담당한다.
+- 중복 검색은 등록 실행 파일의 device/inode와 접근 가능한 `/proc/*/exe`를 비교한다. 2개 이상이면 전체 종료 후 복구하고, 하나면 외부 실행 여부와 무관하게 추가 실행하지 않는다.
+- launchd는 helper를 직접 실행하지 않으며 privileged action이나 reboot 권한을 소유하지 않는다. 해당 권한 경계는 diagd의 고정 helper 실행 경로에 둔다.
+
+이 절의 시작 핸드셰이크 및 복구 정책은 과거 `topic/launchd-diagd.md`의 launchd 설계 기록을 현재 소스 기준으로 통합한 것이다. 세부 구현은 5~9절을 기준으로 한다.
+
 ## 13. 운영 계약 및 배포 불변조건
 
 - 운영 진입점은 systemd의 단일 `dcu.service`이며 launchd는 `/opt/dcu/bin/launchd`에서 실행된다. launchd와 `diagd`는 `/opt/dcu/bin`에 함께 배치한다. sibling 경로 탐색은 `/proc/self/exe`를 기준으로 하므로 임의로 디렉터리를 분리하지 않는다.
