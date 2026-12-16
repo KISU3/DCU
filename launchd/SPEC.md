@@ -27,13 +27,7 @@ cmake --build build/launchd --parallel
 
 코드는 Linux pidfd syscall과 관련 헤더 정의(`SYS_pidfd_open`, `SYS_pidfd_send_signal`)를 요구한다. 실행 커널과 빌드 헤더의 지원 여부를 확인해야 한다.
 
-## 3. 아키텍처와 이벤트 루프
-
-```text
-systemd
-  └─ launchd
-       └─ diagd (정적 registry)
-```
+## 3. 이벤트 루프
 
 launchd는 최대 32개 event를 받는 epoll loop를 사용한다.
 
