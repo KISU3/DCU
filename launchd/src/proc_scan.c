@@ -20,7 +20,9 @@ void close_matches(struct process_matches *matches) {
 static int pidfd_alive(int fd) {
     struct pollfd pfd = { .fd = fd, .events = POLLIN };
     int rc;
-    do { rc = poll(&pfd, 1U, 0); } while (rc < 0 && errno == EINTR);
+    do {
+        rc = poll(&pfd, 1U, 0);
+    } while (rc < 0 && errno == EINTR);
     return rc < 0 ? -1 : (rc == 0 ? 1 : 0);
 }
 
@@ -59,7 +61,12 @@ int find_app_processes(const struct app_config *config, struct process_matches *
         int alive = pidfd_alive(pfd);
         if (alive <= 0) {
             int e = errno; close(pfd);
-            if (alive < 0) { closedir(dir); close_matches(matches); errno = e; return -1; }
+            if (alive < 0) {
+                closedir(dir);
+                close_matches(matches);
+                errno = e;
+                return -1;
+            }
             continue;
         }
 
@@ -93,7 +100,12 @@ int find_app_processes(const struct app_config *config, struct process_matches *
         alive = pidfd_alive(pfd);
         if (alive <= 0) {
             int e = errno; close(pfd);
-            if (alive < 0) { closedir(dir); close_matches(matches); errno = e; return -1; }
+            if (alive < 0) {
+                closedir(dir);
+                close_matches(matches);
+                errno = e;
+                return -1;
+            }
             continue;
         }
 
@@ -112,7 +124,11 @@ int find_app_processes(const struct app_config *config, struct process_matches *
     }
     int e = errno;
     closedir(dir);
-    if (e != 0) { close_matches(matches); errno = e; return -1; }
+    if (e != 0) {
+        close_matches(matches);
+        errno = e;
+        return -1;
+    }
     if (inaccessible > 0U && !access_warning_logged) {
         fprintf(stderr,
                 "launchd: skipped %zu inaccessible process(es) while scanning %s; "
