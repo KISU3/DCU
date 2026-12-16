@@ -75,22 +75,7 @@ CapabilityBoundingSet을 `CAP_SYS_BOOT CAP_SETUID CAP_SETGID CAP_CHOWN`으로 �
 
 이 권한 모델은 setuid reboot helper의 privilege transition을 허용하는 현재 `dcu.service` 모델과 다르다. 두 unit을 동시에 enable하여 같은 런타임을 중복 실행하지 않는다. 현재 운영 이력은 `dcu.service` 단일 실행을 기준으로 한다.
 
-## 6. 런타임 책임 연계
-
-```text
-systemd dcu.service
-  └─ /opt/dcu/bin/launchd
-       └─ /opt/dcu/bin/diagd
-            └─ /opt/dcu/bin/dcu-diagd-reboot-helper (요청 시)
-```
-
-- systemd는 launchd 데몬의 생명주기를 감독한다.
-- launchd는 정적 registry에 등록된 diagd를 감시하고 복구한다.
-- diagd는 네트워크 요청과 인증 helper 중계를 담당한다.
-- helper는 고정된 인증·resetreason·reboot action을 수행한다.
-- systemd unit의 capability와 NoNewPrivileges 설정은 helper가 실제 reboot를 수행할 수 있는 privilege chain의 일부다.
-
-## 7. 경로 및 운영 상태
+## 6. 경로 및 운영 상태
 
 저장소의 현재 통합 unit은 /opt 경로를 사용한다. `topic/opt-dcu-runtime.md`의 운영 전환 기록에 따르면 바이너리는 `/opt/dcu/bin`, 설정은 `/opt/dcu/config`, 상태는 `/opt/dcu/state`, 소스 및 빌드는 `/opt/dcu/src`, `/opt/dcu/build`에 배치한다.
 
@@ -106,7 +91,7 @@ systemd-analyze verify /etc/systemd/system/dcu.service
 
 저장소 unit 내용만으로 현재 운영 호스트의 active/enabled 상태, drop-in 유무, 실행 프로세스 또는 helper capability를 단정하지 않는다.
 
-## 8. 보안 및 운영 원칙
+## 7. 보안 및 운영 원칙
 
 - 실제 host별 bind/allow-list 주소 및 secret은 저장소 unit에 넣지 않고 로컬 EnvironmentFile 또는 보호된 설정에 둔다.
 - secret, key, 개인 접속 정보 및 host 고유 식별값을 unit 문서/로그에 기록하지 않는다.
@@ -116,7 +101,7 @@ systemd-analyze verify /etc/systemd/system/dcu.service
 - 운영 unit 교체 시 기존 서비스와 새 서비스를 동시에 실행하지 않으며, rollback 경로를 확보한다.
 - 서비스 정지, 삭제, 권한 변경은 영향 범위를 확인하고 승인받는다.
 
-## 9. 저장소 정합성 및 후속 정리
+## 8. 저장소 정합성 및 후속 정리
 
 현재 저장소에는 legacy `dcu-launchd.service`와 drop-in 파일이 남아 있다. 운영 토픽은 단일 `dcu.service` 및 drop-in 제거를 기록하므로 저장소와 운영 기록 사이에 정합성 차이가 있다. 이 SPEC은 그 차이를 숨기지 않는다. 별도 정리 작업에서 다음을 확인한다.
 
@@ -126,6 +111,6 @@ systemd-analyze verify /etc/systemd/system/dcu.service
 4. 불필요 파일 삭제 전 운영 rollback 필요성 확인
 5. 최종 저장소 unit과 운영 effective unit 일치 검증
 
-## 10. 변경 규칙
+## 9. 변경 규칙
 
 systemd unit, drop-in, 실행 경로, 계정, capability, sandbox 또는 환경 설정이 바뀌면 이 SPEC을 같은 변경에서 갱신한다. 저장소 정의와 운영 호스트의 effective 설정을 구분하고, systemd syntax 검증과 실제 서비스 상태 확인 결과를 별도로 기록한다.
