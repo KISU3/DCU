@@ -1,5 +1,7 @@
 #include "diagd_internal.h"
 
+static pid_t pending_child = -1;
+
 
 
 static void reap_pending_child(void) {
