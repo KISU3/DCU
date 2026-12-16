@@ -75,7 +75,43 @@ CapabilityBoundingSet을 `CAP_SYS_BOOT CAP_SETUID CAP_SETGID CAP_CHOWN`으로 �
 
 이 권한 모델은 setuid reboot helper의 privilege transition을 허용하는 현재 `dcu.service` 모델과 다르다. 두 unit을 동시에 enable하여 같은 런타임을 중복 실행하지 않는다. 현재 운영 이력은 `dcu.service` 단일 실행을 기준으로 한다.
 
-## 6. 운영 계약 및 배포 불변조건
+## 6. 런타임 배치 아키텍처
+
+### 6.1 프로세스 토폴로지
+
+```text
+systemd: dcu.service
+  └─ /opt/dcu/bin/launchd
+       └─ /opt/dcu/bin/diagd
+            └─ /opt/dcu/bin/dcu-diagd-reboot-helper (요청 시)
+```
+
+이 토폴로지는 운영 배치의 경계 설명이다. systemd는 launchd만 주 프로세스로 실행·감독한다. launchd는 정적 registry의 diagd 프로세스 생명주기를 관리한다. diagd는 TCP/DCU1 요청을 처리하고 고정 action이 필요한 경우에만 privileged helper를 실행한다. helper는 인증·replay·보호 상태 파일 및 reboot syscall을 담당한다. 각 실행 모듈의 내부 알고리즘과 IPC 계약은 각 모듈 SPEC에서 정의한다.
+
+### 6.2 파일시스템 배치 계약
+
+| 경로 | 운영 역할 |
+|---|---|
+| `/opt/dcu/bin/` | launchd, diagd, dcu-diagd-reboot-helper |
+| `/opt/dcu/src/` | Git 작업 트리 |
+| `/opt/dcu/build/` | CMake build trees |
+| `/opt/dcu/config/` | root 전용 환경 설정 및 HMAC secret |
+| `/opt/dcu/state/` | root 전용 replay 및 resetreason 상태 |
+| `/opt/dcu/logs/` | 선택적 파일 로그; 기본 로그는 journald |
+
+launchd는 `/proc/self/exe`로 자신의 실제 경로를 확인해 sibling `diagd`를 찾으므로 두 실행 파일은 같은 bin 디렉터리에 있어야 한다. helper 경로 및 secret/replay/resetreason 경로는 CMake compile definition과 운영 빌드 설정이 일치해야 한다.
+
+### 6.3 모듈 간 권한 경계
+
+- systemd는 전용 `dcu-diagd` 계정으로 launchd를 실행하고 필요한 capability bounding set을 적용한다.
+- launchd는 자식 프로세스 생명주기만 관리하며 privileged helper action을 호출하지 않는다.
+- diagd는 root 소유·전용 그룹 실행 권한의 setuid helper를 절대 경로로 실행한다.
+- helper는 고정 action만 허용하며 임의 셸 또는 임의 경로를 실행하지 않는다.
+- secret과 상태 파일의 권한 검증은 helper가 수행한다. diagd는 resetreason marker 파일을 직접 읽거나 삭제하지 않는다.
+
+이 배치 및 운영 구조는 `topic/opt-dcu-runtime.md`의 아키텍처를 본 SPEC에 통합한 현재 기준이다. 해당 토픽은 전환 이력과 운영 작업 기록을 보존하는 참고 자료로 유지한다.
+
+## 7. 운영 계약 및 배포 불변조건
 
 운영 기준은 `topic/opt-dcu-runtime.md`에 기록된 2026-12-16 전환 결과다. 이는 해당 시점의 확인 기록이며 현재 호스트 상태를 실시간 보증하지 않는다.
 
@@ -88,7 +124,7 @@ CapabilityBoundingSet을 `CAP_SYS_BOOT CAP_SETUID CAP_SETGID CAP_CHOWN`으로 �
 - 배포 시 새 unit과 legacy unit을 동시에 enable/start하지 않는다. 교체 전 rollback을 확보하고 `systemd-analyze verify`, `systemctl cat/show`, `is-enabled`, `is-active` 및 실제 process tree를 별도로 확인한다.
 - 운영 서비스 정지·재시작, capability/ownership 변경 및 실제 reboot는 사용자의 승인 범위에 따라 수행한다. unit 문서 갱신만으로 운영 변경을 수행한 것으로 간주하지 않는다.
 
-## 7. 경로 및 운영 상태
+## 8. 경로 및 운영 상태
 
 저장소의 현재 통합 unit은 /opt 경로를 사용한다. `topic/opt-dcu-runtime.md`의 운영 전환 기록에 따르면 바이너리는 `/opt/dcu/bin`, 설정은 `/opt/dcu/config`, 상태는 `/opt/dcu/state`, 소스 및 빌드는 `/opt/dcu/src`, `/opt/dcu/build`에 배치한다.
 
@@ -104,7 +140,7 @@ systemd-analyze verify /etc/systemd/system/dcu.service
 
 저장소 unit 내용만으로 현재 운영 호스트의 active/enabled 상태, drop-in 유무, 실행 프로세스 또는 helper capability를 단정하지 않는다.
 
-## 8. 보안 및 운영 원칙
+## 9. 보안 및 운영 원칙
 
 - 실제 host별 bind/allow-list 주소 및 secret은 저장소 unit에 넣지 않고 로컬 EnvironmentFile 또는 보호된 설정에 둔다.
 - secret, key, 개인 접속 정보 및 host 고유 식별값을 unit 문서/로그에 기록하지 않는다.
@@ -114,7 +150,7 @@ systemd-analyze verify /etc/systemd/system/dcu.service
 - 운영 unit 교체 시 기존 서비스와 새 서비스를 동시에 실행하지 않으며, rollback 경로를 확보한다.
 - 서비스 정지, 삭제, 권한 변경은 영향 범위를 확인하고 승인받는다.
 
-## 9. 저장소 정합성 및 후속 정리
+## 10. 저장소 정합성 및 후속 정리
 
 현재 저장소에는 legacy `dcu-launchd.service`와 drop-in 파일이 남아 있다. 운영 토픽은 단일 `dcu.service` 및 drop-in 제거를 기록하므로 저장소와 운영 기록 사이에 정합성 차이가 있다. 이 SPEC은 그 차이를 숨기지 않는다. 별도 정리 작업에서 다음을 확인한다.
 
@@ -124,6 +160,6 @@ systemd-analyze verify /etc/systemd/system/dcu.service
 4. 불필요 파일 삭제 전 운영 rollback 필요성 확인
 5. 최종 저장소 unit과 운영 effective unit 일치 검증
 
-## 10. 변경 규칙
+## 11. 변경 규칙
 
 systemd unit, drop-in, 실행 경로, 계정, capability, sandbox 또는 환경 설정이 바뀌면 이 SPEC을 같은 변경에서 갱신한다. 저장소 정의와 운영 호스트의 effective 설정을 구분하고, systemd syntax 검증과 실제 서비스 상태 확인 결과를 별도로 기록한다.
