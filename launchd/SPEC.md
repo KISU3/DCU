@@ -1,7 +1,7 @@
 # launchd SPEC
 
 > 기준: `launchd/src/`, `launchd/CMakeLists.txt`, `launchd/tests/`, 관련 systemd unit
-> 갱신일: 2026-12-16
+> 갱신일: 2026-12-17
 > 현재 정적 registry: diagd 1개
 
 ## 1. 목적과 책임
