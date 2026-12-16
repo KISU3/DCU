@@ -260,6 +260,20 @@ CMake 소스 기본값은 `/var/lib/dcu-resetreason`이지만 운영 통합 런�
 | `write_reset_reason` | reboot 전에 marker 원자적 기록 |
 | `main` | action 검증, challenge 생성, HMAC/TTL/replay 검증, 조회 또는 reboot 처리 |
 
-## 12. 변경 규칙
+## 12. 운영 계약 및 배포 불변조건
+
+이 절은 현재 운영 전환 이력에서 확인된 계약을 정리한다. 코드 기본값과 다를 수 있으므로 운영 배포 시 실제 CMake cache, compile definitions, 파일 메타데이터 및 systemd effective 설정을 확인한다.
+
+- 배포 실행 파일은 `/opt/dcu/bin/diagd`, `/opt/dcu/bin/dcu-diagd-reboot-helper`이며 helper 경로는 compile definition과 일치해야 한다.
+- 운영 helper는 `root:dcu-diagd`, mode `4750`으로 설치한다. diagd는 전용 `dcu-diagd` 계정으로 실행하며 helper 실행 권한은 해당 그룹에 한정한다.
+- 운영 secret은 `/opt/dcu/config/diagd.key`에 두고 `root:root 0600`을 요구한다. replay 상태는 `/opt/dcu/state/replay`, resetreason marker는 `/opt/dcu/state/resetreason`을 사용한다. 두 상태 경로는 root 소유이며 group/other 쓰기를 허용하지 않는다.
+- 운영 환경 변수는 `/opt/dcu/config/diagd.env`에서 공급한다. host별 bind 주소와 허용 client 주소는 저장소에 넣지 않는다. 현재 운영 조회/인증 경로는 TCP 47000 및 Windows client ID `windows-admin` 계약을 사용한다.
+- 운영 빌드는 helper의 실제 reboot 지원을 활성화한 상태로 배포된 이력이 있다. CMake 소스 기본값은 OFF이므로 운영 cache/compile definition을 명시적으로 검증한다. 테스트 빌드는 운영 state/secret과 분리하고 실제 reboot 옵션을 OFF로 한다.
+- Windows 등록·reboot·resetreason BAT는 기존 DCU1 프로토콜과 DPAPI CurrentUser 저장 계약을 유지한다. secret 원문과 DPAPI blob은 출력·저장소 기록 대상이 아니다.
+- resetreason marker는 reboot 전에 원자적으로 기록되고, diagd가 listener bind/listen에 성공한 뒤 helper의 `consume_reset_reason`으로 소비한다. 성공 값은 diagd 프로세스 메모리에 고정되며 이후 조회는 그 값을 반환한다. listener 준비 실패 시 marker를 소비하지 않는다.
+- reboot 요청은 Windows BAT의 명시적 `REBOOT` 확인과 인증을 요구한다. 운영 실제 reboot 검증은 별도 승인 후에만 수행한다.
+- 운영 로그는 journald를 기본으로 사용한다. 운영 교체 시 기존 바이너리 rollback 사본을 확보하고 새 diagd/helper 검증 후 서비스 재시작 여부를 승인 범위 안에서 결정한다.
+
+## 13. 변경 규칙
 
 diagd 소스, CMake, Windows 도구, 테스트 또는 배포 방식이 바뀌면 이 문서를 같은 변경에서 갱신한다. 실제 코드에 없는 기능을 명세의 현재 구현으로 기록하지 않는다. 검증 결과는 명령·환경·성공/실패·skip 여부를 구분하고, 수행하지 않은 실제 reboot를 성공으로 표현하지 않는다.
