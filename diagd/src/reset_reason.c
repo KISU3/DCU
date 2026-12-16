@@ -13,20 +13,20 @@ int consume_reset_reason(void) {
     if (fd < 0) { if (errno == ENOENT) { close(dirfd); puts("RESET_REASON 0"); return 0; } perror("resetreason marker open failed"); close(dirfd); return 3; }
     struct stat fs;
     if (fstat(fd, &fs) < 0 || !S_ISREG(fs.st_mode) || fs.st_uid != 0 || (fs.st_mode & 022) != 0 || fs.st_size != 2) {
-        fputs("resetreason marker metadata rejected; preserving marker\n", stderr); close(fd); close(dirfd); puts("RESET_REASON 0"); return 0;
+        fputs("resetreason marker metadata rejected; preserving marker\n", stderr); close(fd); close(dirfd); return 3;
     }
     char value[3] = {0}; size_t used = 0;
     while (used < 2) {
         ssize_t n = read(fd, value + used, 2 - used);
         if (n < 0) { if (errno == EINTR) continue; perror("resetreason marker read failed"); close(fd); close(dirfd); return 3; }
-        if (n == 0) { fputs("resetreason marker truncated; preserving marker\n", stderr); close(fd); close(dirfd); puts("RESET_REASON 0"); return 0; }
+        if (n == 0) { fputs("resetreason marker truncated; preserving marker\n", stderr); close(fd); close(dirfd); return 3; }
         used += (size_t)n;
     }
     close(fd);
     int reason;
     if (value[0] == '1' && value[1] == '\n') reason = 1;
     else if (value[0] == '0' && value[1] == '\n') reason = 0;
-    else { fputs("resetreason marker content rejected; preserving marker\n", stderr); close(dirfd); puts("RESET_REASON 0"); return 0; }
+    else { fputs("resetreason marker content rejected; preserving marker\n", stderr); close(dirfd); return 3; }
     if (unlinkat(dirfd, "resetreason", 0) < 0 || fsync(dirfd) < 0) { perror("resetreason marker consume failed"); close(dirfd); return 3; }
     close(dirfd); printf("RESET_REASON %d\n", reason); return 0;
 }
