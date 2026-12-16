@@ -9,7 +9,7 @@
 - Process startup through `fork()` and `execve()` with a close-on-exec error pipe.
 - Child signal-state, standard-I/O, working-directory, credentials, and file-descriptor setup.
 - 100ms process monitoring, duplicate-instance recovery, and graceful daemon shutdown.
-- A C-based application registry; no application is enabled by default.
+- A C-based static application registry; diagd is currently registered.
 
 ## Configure a managed process
 
@@ -36,8 +36,8 @@ The daemon checks registered applications every 100ms and starts an application 
 
 ## Implementation notes
 
-- Restart decisions are centralized in the 100ms process monitor; retry backoff after repeated startup failures is not implemented.
+- Restart decisions are centralized in the 100ms process monitor; startup failures and tracked-child exits apply a per-app 1000ms retry backoff.
 - The child setup supports direct `setgid()` and `setuid()` transitions when configured. Supplementary-group initialization and non-root privilege policy remain future work.
 - IPC and runtime configuration-file parsing are not implemented.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and remaining decisions.
+See [SPEC.md](SPEC.md) for the source-aligned implementation specification.
