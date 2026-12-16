@@ -207,6 +207,17 @@ shutdown timer 생성/등록에 실패하면 자식에 SIGKILL을 즉시 보내�
 
 기존 main 검증 이력(2026-12-15)은 시작 실패 backoff와 자식 종료 backoff를 격리 테스트로 확인했다. 테스트하지 않은 경로를 통과로 간주하지 않는다.
 
-## 13. 변경 규칙
+## 13. 운영 계약 및 배포 불변조건
+
+- 운영 진입점은 systemd의 단일 `dcu.service`이며 launchd는 `/opt/dcu/bin/launchd`에서 실행된다. launchd와 `diagd`는 `/opt/dcu/bin`에 함께 배치한다. sibling 경로 탐색은 `/proc/self/exe`를 기준으로 하므로 임의로 디렉터리를 분리하지 않는다.
+- 운영 계정은 `dcu-diagd`다. launchd는 정적 registry의 diagd 한 개만 관리하며, registry 밖 프로세스나 시스템 서비스는 관리하지 않는다.
+- 동일한 실행 파일 device/inode를 가진 접근 가능한 프로세스가 둘 이상이면 전부 SIGKILL 대상으로 삼는다. 남은 인스턴스가 0개이고 추적 자식 회수가 완료된 뒤 단일 인스턴스를 다시 시작한다. 하나만 존재하면 소유 주체와 무관하게 추가 실행하지 않는다.
+- 자식 시작 실패 및 추적 자식 종료 뒤에는 앱별 1000ms backoff를 적용한다. monitor tick은 100ms다. 재시작 횟수 제한은 없다.
+- systemd가 launchd에 종료 신호를 보내면 launchd는 추적 자식에 SIGTERM을 전달하고 최대 5초 유예 후 SIGKILL한다. systemd `TimeoutStopSec=10s`와 충돌하지 않도록 이 내부 종료 계약을 유지한다.
+- stdout/stderr는 기본 상속되며 운영 unit에서는 journald로 수집한다. 별도 파일 로그 경로를 추가할 경우 권한·회전·보존 정책을 별도 설계한다.
+- 실행 바이너리 교체나 배포는 실행 중 프로세스의 inode identity와 중복 감지에 영향을 준다. 운영 교체 시 서비스 상태, 프로세스 경로, rollback 가능성을 확인하고 중복 launchd/systemd unit을 동시에 실행하지 않는다.
+- `/proc` 접근 제한 및 inode identity 방식의 한계를 유지한다. 이 기능을 시스템 전체의 완전한 singleton 보장으로 설명하지 않는다.
+
+## 14. 변경 규칙
 
 `src/main.c`, CMake 또는 실행 정책을 변경하면 이 SPEC을 같은 변경에서 갱신한다. 구현 상태와 목표를 분리하고, best-effort 제한을 절대 보장으로 표현하지 않는다.
