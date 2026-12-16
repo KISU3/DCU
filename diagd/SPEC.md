@@ -293,3 +293,15 @@ helper는 `reboot`, `get_reset_reason`, `consume_reset_reason`의 고정 action�
 ## 13. 변경 규칙
 
 diagd 소스, CMake, Windows 도구, 테스트 또는 배포 방식이 바뀌면 이 문서를 같은 변경에서 갱신한다. 실제 코드에 없는 기능을 명세의 현재 구현으로 기록하지 않는다. 검증 결과는 명령·환경·성공/실패·skip 여부를 구분하고, 수행하지 않은 실제 reboot를 성공으로 표현하지 않는다.
+
+## 12. HMAC 인증 및 replay 통합 테스트
+
+- CTest의 `diagd_auth_replay_integration`은 별도 테스트 전용 helper 실행 파일을 사용한다. 운영 helper의 secret/replay/resetreason 경로를 공유하지 않는다.
+- 테스트 helper는 테스트 빌드 디렉터리 아래의 secret 파일과 replay 디렉터리를 compile definition으로 고정한다. 테스트 secret은 스크립트가 임의의 고정 32바이트 값으로 생성하며 root 소유·0600 권한을 적용한다.
+- 테스트는 helper의 실제 stdin/stdout challenge-response 경계를 통해 다음을 검증한다.
+  - 올바른 HMAC-SHA-256 응답과 신규 nonce는 `get_reset_reason`에서 `AUTH-OK` 및 종료 코드 0을 반환한다.
+  - MAC이 변조되면 `AUTH-FAILED` 및 종료 코드 2를 반환한다.
+  - challenge nonce가 이미 기록된 replay DB를 만나면 유효 MAC이어도 `AUTH-FAILED` 및 종료 코드 2를 반환한다.
+  - `reboot` action은 테스트 helper의 real-reboot 비활성 빌드에서 `DRY-RUN`을 반환한다. 실제 reboot syscall은 테스트에서 활성화하지 않는다.
+- 통합 테스트는 root 권한이 필요하므로 root가 아니면 CTest skip code 77로 처리한다.
+- 이 테스트는 helper 내부 인증·nonce 검증과 action dispatch를 검증한다. TCP listener, IPv4 allow-list 및 Windows BAT 전체를 포함한 종단 간 네트워크 테스트는 별도 범위다.
