@@ -226,7 +226,7 @@ CMake 소스 기본값은 `/var/lib/dcu-resetreason`이지만 운영 통합 런�
 
 ### 자동 테스트
 
-- `diagd_resetreason_helper`: marker 없음, 1 소비, 이후 기본 0, 0 소비, 잘못된 값, symlink 거부, group-writable directory 거부 등을 검증한다. root 권한이 없으면 skip(77)한다.
+- `diagd_resetreason_helper`: marker 없음, 1 소비, 이후 기본 0, 0 소비, 잘못된 값/길이의 marker 실패 및 보존, symlink 거부, group-writable directory 거부 등을 검증한다. root 권한이 없으면 skip(77)한다.
 - `diagd_resetreason_startup`: listener bind 실패 시 marker를 소비하지 않는지, listener 성공 뒤 소비되는지, helper 오류 시 기본 0으로 계속 서비스하는지 검증한다. root 권한이 없으면 skip(77)한다.
 - diagd 실행 파일의 `--self-test`: HELLO 허용/거부, port parser 경계 및 잘못된 문자열을 검증한다.
 
