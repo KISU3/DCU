@@ -207,7 +207,7 @@ shutdown timer 생성/등록에 실패하면 자식에 SIGKILL을 즉시 보내�
 
 기존 main 검증 이력(2026-12-15)은 시작 실패 backoff와 자식 종료 backoff를 격리 테스트로 확인했다. 테스트하지 않은 경로를 통과로 간주하지 않는다.
 
-## 12. 모듈 경계 및 프로세스 시작 아키텍처
+## 13. 모듈 경계 및 프로세스 시작 아키텍처
 
 launchd의 외부 계약은 정적 앱 registry에 등록된 실행 파일을 시작하고, 추적 가능한 자식의 생명주기를 관리하는 것이다. 현재 registry는 diagd 하나다.
 
@@ -219,7 +219,7 @@ launchd의 외부 계약은 정적 앱 registry에 등록된 실행 파일을 �
 
 이 절의 시작 핸드셰이크 및 복구 정책은 과거 `topic/launchd-diagd.md`의 launchd 설계 기록을 현재 소스 기준으로 통합한 것이다. 세부 구현은 5~9절을 기준으로 한다.
 
-## 13. 운영 계약 및 배포 불변조건
+## 14. 운영 계약 및 배포 불변조건
 
 - 운영 진입점은 systemd의 단일 `dcu.service`이며 launchd는 `/opt/dcu/bin/launchd`에서 실행된다. launchd와 `diagd`는 `/opt/dcu/bin`에 함께 배치한다. sibling 경로 탐색은 `/proc/self/exe`를 기준으로 하므로 임의로 디렉터리를 분리하지 않는다.
 - 운영 계정은 `dcu-diagd`다. launchd는 정적 registry의 diagd 한 개만 관리하며, registry 밖 프로세스나 시스템 서비스는 관리하지 않는다.
@@ -230,6 +230,6 @@ launchd의 외부 계약은 정적 앱 registry에 등록된 실행 파일을 �
 - 실행 바이너리 교체나 배포는 실행 중 프로세스의 inode identity와 중복 감지에 영향을 준다. 운영 교체 시 서비스 상태, 프로세스 경로, rollback 가능성을 확인하고 중복 launchd/systemd unit을 동시에 실행하지 않는다.
 - `/proc` 접근 제한 및 inode identity 방식의 한계를 유지한다. 이 기능을 시스템 전체의 완전한 singleton 보장으로 설명하지 않는다.
 
-## 14. 변경 규칙
+## 15. 변경 규칙
 
 `src/main.c`, CMake 또는 실행 정책을 변경하면 이 SPEC을 같은 변경에서 갱신한다. 구현 상태와 목표를 분리하고, best-effort 제한을 절대 보장으로 표현하지 않는다.
