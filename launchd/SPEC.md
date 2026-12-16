@@ -1,326 +1,218 @@
-# launchd 명세
+# launchd SPEC
 
-> 문서 기준: launchd/src/main.c 및 launchd/CMakeLists.txt
-> 상태: 정적 등록 앱만 중복 감지 대상으로 관리하며 접근 불가 프로세스는 후보에서 제외
-> 현재 기준: main 브랜치의 launchd/src/main.c, launchd/CMakeLists.txt, systemd/dcu-launchd.service 대조
-> 마지막 업데이트: 2026-12-14
+> 기준: `launchd/src/main.c`, `launchd/CMakeLists.txt`, 관련 systemd unit
+> 갱신일: 2026-12-16
+> 현재 정적 registry: diagd 1개
 
-## 1. 목적과 범위
+## 1. 목적과 책임
 
-launchd는 Linux에서 코드에 등록된 애플리케이션 프로세스를 시작하고 생명주기를 관리하는 상주 데몬이다. 관리 범위는 자체 레지스트리에 등록된 애플리케이션으로 한정한다. 시스템 전체의 임의 프로세스를 검색하거나 관리하지 않으며 Ubuntu의 서비스 관리자인 systemd를 대체하지 않는다.
+launchd는 Linux에서 코드에 정적으로 등록된 애플리케이션을 시작하고 생명주기를 관리하는 포그라운드 supervisor다. systemd가 launchd 자체를 감독하고 launchd가 등록된 자식 앱을 감독한다. launchd는 systemd 대체물, 범용 프로세스 관리자, 동적 서비스 등록기 또는 시스템 전체 프로세스 정리 도구가 아니다.
 
-현재 src/main.c의 app_registry에는 diagd가 정적으로 등록되어 있다. 따라서 기본 관리 대상은 diagd이며, 추가 애플리케이션은 레지스트리에 명시적으로 등록해야 한다.
+현재 `app_registry`에는 `diagd_config` 하나만 등록되어 있다. 미등록 프로세스는 시작·감시·종료 대상이 아니다.
 
-## 2. 책임 경계
+## 2. 소스 및 빌드 구성
 
-### systemd
-
-목표 운영 구조에서 systemd는 launchd 데몬 자체의 시작과 생명주기를 관리한다. 부팅 시 데몬을 시작하고 실행 상태 및 비정상 종료를 감독한다. 개별 애플리케이션의 실행 여부 확인과 재실행은 launchd의 책임이다.
-
-저장소에는 systemd/dcu-launchd.service 유닛 파일이 포함되어 있다. 이 유닛은 launchd를 dcu-diagd 비특권 계정으로 실행하고, Restart=on-failure 및 네트워크 준비 이후 시작 조건을 설정한다. 저장소의 유닛 파일 존재는 실제 Ubuntu 호스트에서 해당 유닛이 설치·활성화되어 있다는 증거와는 구분한다. 운영 호스트의 effective unit은 drop-in 설정 등에 따라 저장소 파일과 달라질 수 있다.
-
-### launchd
-
-- C 코드의 정적 레지스트리에 정의된 애플리케이션을 시작한다.
-- 자신이 시작한 자식 프로세스의 PID와 pidfd를 추적한다.
-- 자식 종료 이벤트를 처리하고 종료 상태를 회수한다.
-- 100ms 주기 감시에서 등록 앱의 실행 상태와 중복 실행 여부를 확인한다.
-- 중복 실행이 감지되면 해당 실행 파일의 모든 인스턴스에 SIGKILL을 보내고, 종료 확인 후 다음 감시 주기에 단일 인스턴스를 실행한다.
-- 종료 시 관리 중인 자식에게 종료 신호를 보내고 제한 시간 후 강제 종료한다.
-
-## 3. 프로세스 및 이벤트 구조
-
-목표 운영 구조:
-
-    Ubuntu
-    └── systemd
-        └── launchd
-            └── diagd (현재 정적 레지스트리 항목)
-
-현재 구현의 이벤트 흐름:
-
-    launchd
-    └── epoll event loop
-        ├── signalfd       SIGTERM / SIGINT
-        ├── pidfd          child process exit
-        ├── timerfd        100ms periodic process monitor
-        └── timerfd        shutdown grace timer (one-shot)
-
-이벤트 루프는 epoll_wait(..., -1)로 이벤트를 기다린다. 이벤트 배열의 최대 크기는 32개다. 주기 감시와 자식 종료 이벤트는 같은 epoll 루프에서 처리한다.
-
-## 4. 애플리케이션 정의와 상태
-
-애플리케이션 설정은 struct app_config로 표현한다.
-
-| 필드 | 역할 |
+| 경로 | 책임 |
 |---|---|
-| name | 로그 및 관리용 이름. 중복 실행 판정의 논리적 앱 식별자 |
-| path | 실행 파일 경로. 실제 프로세스는 실행 파일의 device/inode를 비교해 식별 |
-| argv | 실행 인자 배열 |
-| envp | 실행 환경 배열. NULL이면 데몬의 environ 사용 |
-| working_directory | 선택적 작업 디렉터리 |
-| stdin_path | 선택적 표준 입력 경로 |
-| stdout_path | 선택적 표준 출력 경로 |
-| stderr_path | 선택적 표준 에러 경로 |
-| set_gid, gid | 선택적 그룹 ID 전환 |
-| set_uid, uid | 선택적 사용자 ID 전환 |
+| `src/main.c` | 레지스트리, fork/exec, 자식 초기화, pidfd, /proc 탐색, 중복 복구, 이벤트 루프, 종료 |
+| `CMakeLists.txt` | Linux 전용 C11 실행 파일 구성 및 경고 옵션 |
+| `SPEC.md` | 현재 구현 명세 |
 
-런타임 상태는 struct managed_app에 보관한다. 설정 포인터, PID, pidfd, 실행 여부 및 중복 복구 대기 상태를 관리한다. 기존 restart_fd 필드는 현재 동작에서 사용하지 않으며 재시작 판단은 100ms 감시 루프가 담당한다.
+CMake는 최소 3.16, C11, GNU 확장을 사용하며 `-Wall -Wextra -Wpedantic`을 적용한다. 외부 라이브러리 링크 설정은 없다. 빌드 예:
 
-현재 app_registry는 NULL 종료 항목을 가진 정적 배열이며 app_count는 마지막 종료 항목을 제외해 계산한다. 현재 정적 등록 애플리케이션은 diagd_config 하나다.
+```sh
+cmake -S launchd -B build/launchd
+cmake --build build/launchd --parallel
+```
 
-실제 중복 프로세스 감지는 등록 항목의 실행 경로가 가리키는 파일과 /proc/PID/exe의 device/inode를 비교한다. 같은 표시 이름(comm)만으로 판정하지 않는다.
+코드는 Linux pidfd syscall과 관련 헤더 정의(`SYS_pidfd_open`, `SYS_pidfd_send_signal`)를 요구한다. 실행 커널과 빌드 헤더의 지원 여부를 확인해야 한다.
 
-## 5. 프로세스 생성 및 실행 환경
+## 3. 아키텍처와 이벤트 루프
 
-### 5.1 생성 흐름
+```text
+systemd
+  └─ launchd
+       └─ diagd (정적 registry)
+```
 
-부모 프로세스는 전용 오류 파이프를 pipe2(O_CLOEXEC)로 만든 다음 fork()를 호출한다.
+launchd는 최대 32개 event를 받는 epoll loop를 사용한다.
 
-- 자식은 파이프의 읽기 끝을 닫고 child_exec()에서 실행 환경을 초기화한 뒤 execve()를 호출한다.
-- 부모는 파이프의 쓰기 끝을 닫고 pidfd_open()으로 자식의 pidfd를 확보한다.
-- 부모는 오류 파이프를 읽어 실행 초기화 또는 execve() 실패 정보를 확인한다.
-- 오류 파이프가 오류 데이터 없이 EOF에 도달하면 close-on-exec에 의해 실행 이미지가 교체된 것으로 판단한다.
-- 실행이 확인되면 PID와 pidfd를 상태에 저장하고 pidfd를 epoll에 등록한다.
+| FD | 기능 |
+|---|---|
+| epoll | 모든 이벤트 multiplexing |
+| signalfd | SIGTERM/SIGINT 수신 |
+| monitor timerfd | 100ms 반복 감시 |
+| pidfd | launchd가 추적하는 자식의 종료 이벤트 |
+| shutdown timerfd | 종료 유예 5초 one-shot timer |
 
-오류 파이프는 struct child_error에 실행 단계와 errno 값을 기록한다. 부모는 단계 이름과 오류 문자열을 로그로 출력한다. 오류 응답이 구조체 크기보다 짧으면 잘못된 응답으로 처리한다.
+이벤트 루프는 `epoll_wait(..., -1)`로 대기한다. timerfd와 signalfd 이벤트를 같은 루프에서 처리하며, 자식 종료는 pidfd 이벤트로 식별한다.
 
-### 5.2 자식 초기화 순서
+## 4. 애플리케이션 구성과 상태
 
-현재 child_exec()는 다음 순서로 설정한다.
+### 4.1 `struct app_config`
 
-1. 시그널 마스크를 비우고 관리 대상 시그널의 동작을 기본값으로 복원한다.
-2. 설정된 표준 입력·출력·에러 경로를 연결한다.
-3. 설정된 작업 디렉터리로 이동한다.
-4. 설정된 경우 setgid()로 그룹 ID를 변경한다.
-5. 설정된 경우 setuid()로 사용자 ID를 변경한다.
-6. 오류 파이프를 제외한 불필요한 파일 디스크립터를 정리한다.
-7. 설정된 환경 또는 상속 환경을 사용해 execve()를 호출한다.
+| 필드 | 의미 |
+|---|---|
+| `name` | 로그 및 논리 앱 이름 |
+| `path` | 실행 파일 경로 |
+| `argv` | execve 인자 배열 |
+| `envp` | 선택적 환경 배열. NULL이면 `environ` |
+| `working_directory` | 선택적 작업 디렉터리 |
+| `stdin_path`, `stdout_path`, `stderr_path` | 선택적 표준 입출력 경로. NULL이면 기존 스트림 상속 |
+| `set_gid`, `gid` | 선택적 직접 그룹 ID 전환 |
+| `set_uid`, `uid` | 선택적 직접 사용자 ID 전환 |
 
-표준 입출력 경로가 NULL이면 해당 데몬 스트림을 상속한다. 출력 파일은 생성 및 append 모드로 연다. 파일 디스크립터 정리는 Linux close_range를 우선 사용하고, 사용할 수 없으면 파일 디스크립터 한도까지 순회하는 대체 경로를 사용한다.
+현재 diagd 설정은 sibling 실행 파일 경로, argv `{"diagd", NULL}`만 지정한다. 나머지는 기본값이다.
 
-현재 권한 전환은 직접적인 setgid()와 setuid() 호출이다. 보조 그룹 초기화(initgroups())는 구현되어 있지 않다. 권한 전환 순서와 실행 권한은 실제 배포 계정 및 설정을 고려해 검증해야 한다.
+### 4.2 `struct managed_app`
 
-## 6. 자식 프로세스 종료 감지와 회수
+설정 포인터, PID, pidfd, running 상태, duplicate recovery pending 상태, 100ms tick 단위 retry_ticks를 보관한다. 현재 registry는 정적 배열이며 런타임 외부 설정 파일 파싱은 없다.
 
-자식의 pidfd는 epoll에 등록된다. 종료 이벤트가 도착하면 handle_child_exit()가 종료 로그를 남기고 reap_pidfd()를 호출한다.
+## 5. 실행 파일 경로 및 자식 실행
 
-현재 회수 로직은 waitid(P_PIDFD, ...)를 우선 사용한다. EINVAL 또는 ENOSYS일 때만 waitpid() 대체 경로를 시도하며, waitid 또는 waitpid의 성공을 확인한 뒤 pidfd와 실행 상태를 해제한다. 회수 실패 시 상태를 유지해 잘못된 재실행을 방지한다.
+### 5.1 sibling 경로
 
-pidfd 등록 실패 시에는 자식에게 SIGKILL을 보내고 회수를 시도한다. 자식이 매우 빠르게 종료하는 경우와 pidfd 확보·등록 과정의 경합도 테스트 대상이다.
+`resolve_sibling_executable()`은 `/proc/self/exe`를 readlink하여 launchd 자신의 실제 실행 파일 경로를 얻고, 같은 디렉터리에 `diagd`를 붙인다. 경로 길이, slash 유무, snprintf 절단을 검사한다. 따라서 launchd와 diagd는 같은 디렉터리에 배치되어야 한다.
 
-## 7. 감시, 중복 실행 복구 및 재시작 정책
+### 5.2 fork/exec 및 오류 파이프
 
-### 7.1 현재 구현: 100ms 감시
+- 부모는 `pipe2(O_CLOEXEC)`로 오류 전용 pipe를 만든 뒤 fork한다.
+- 자식은 읽기 FD를 닫고 `child_exec()`에서 실행 환경을 설정한다.
+- 부모는 쓰기 FD를 닫고 pidfd를 연 다음 `read_exec_result()`로 결과를 판정한다.
+- 자식 초기화/execve 실패는 `struct child_error { stage, error_number }`로 전달한다.
+- 오류 데이터 없이 EOF가 오면 CLOEXEC 쓰기 FD가 exec 전환에서 닫힌 정상 exec 경로로 판정한다.
+- 부분 구조체 EOF는 성공이 아니라 잘못된 응답이다.
+- EOF는 자식이 장기 생존한다는 뜻이 아니다. 실행 후 생명주기는 pidfd/epoll 및 wait 계열이 별도로 감시한다.
+- 실행 확인과 pidfd 등록이 모두 완료되어야 launchd의 자식 추적 상태가 완성된다.
 
-- CLOCK_MONOTONIC 기반 반복 timerfd를 생성하고 초기 만료 및 반복 간격을 100ms로 설정한다.
-- timerfd는 epoll에 등록되며 감시 이벤트마다 등록 앱의 실제 프로세스를 조사한다.
-- 앱 실행 파일의 경로를 stat()해 device/inode를 얻고, /proc의 각 PID에 대해 pidfd를 연 뒤 /proc/PID/exe의 device/inode와 비교한다.
-- PID 재사용으로 무관한 프로세스에 신호를 보내지 않도록 pidfd 생존 여부를 확인한 후 프로세스 정보를 비교하고, 종료 신호도 pidfd_send_signal()로 전달한다.
-- 개별 /proc/<pid> 항목을 읽을 수 없거나 접근이 거부되면 해당 PID는 탐색 후보에서 제외하고 다음 PID로 진행한다. 접근 불가 프로세스는 등록 앱의 중복 판정·종료 대상에 포함하지 않는다. 단, 등록 앱의 실행 파일 자체를 확인할 수 없는 등 앱 단위의 필수 설정 오류는 별도 오류로 처리한다.
-- 자식 종료는 pidfd 이벤트로 감지하고 waitid(P_PIDFD) 또는 성공을 확인한 waitpid() 대체 경로로 회수한다. 일반적인 재실행 판단은 100ms 감시 루프가 담당한다.
+### 5.3 자식 초기화 단계
 
-### 7.2 현재 구현: 동일 앱 중복 감지 및 복구
+오류 단계 enum은 다음을 구분한다.
 
-동일 앱은 정적 app_registry의 app_config.name으로 논리적으로 구분하고, 실제 실행 프로세스는 app_config.path의 실행 파일 identity(device/inode)로 식별한다. 프로세스 표시 이름(comm)이나 argv[0]만으로 판정하지 않는다.
+1. signal state
+2. standard I/O
+3. working directory
+4. group ID
+5. user ID
+6. file descriptor cleanup
+7. exec
 
-100ms 감시 주기에서 다음 상태 전이를 수행한다.
+자식은 상속된 signal disposition/mask를 정리하고, 설정된 stdin/stdout/stderr 경로를 열어 dup2하며, 작업 디렉터리를 변경한다. 선택된 경우 setgid 및 setuid를 수행한다. 이후 불필요 FD를 닫고 execve한다. 실패 시 해당 단계와 errno를 오류 pipe에 기록하고 종료한다.
 
-1. **중복 감지:** 동일 등록 실행 파일에 해당하는 프로세스가 2개 이상이면 중복으로 판정한다.
-2. **전체 종료:** 탐지한 모든 인스턴스에 대해 pidfd_send_signal(SIGKILL)을 호출한다. 일부 인스턴스를 남겨두지 않는다.
-3. **복구 대기:** recovery_pending 상태를 설정하고 해당 감시 주기에는 재실행하지 않는다. 다음 주기에도 남아 있는 인스턴스가 있으면 다시 종료를 시도한다.
-4. **종료 확인:** 프로세스 검색 결과가 0개이고 launchd가 추적하던 자식의 회수도 완료된 경우에만 복구 대기를 해제한다.
-5. **다음 주기 실행:** 종료 확인 이후의 감시 주기에서 정적 레지스트리 설정으로 단일 인스턴스를 실행한다.
-6. **단일 인스턴스 유지:** 동일 실행 파일 인스턴스가 하나만 존재하면 새 인스턴스를 추가 실행하지 않는다. launchd 외부에서 시작된 단일 인스턴스도 중복 생성 방지를 위해 그대로 둔다.
+보조 그룹 초기화나 별도의 일반 사용자 권한 정책을 자동 구성한다고 가정하지 않는다. 현재 구현은 설정된 gid/uid의 직접 전환을 지원한다.
 
-중복 감지의 검색 범위는 정적 app_registry에 등록된 앱의 실행 파일 identity(device/inode)로 한정한다. 시스템의 임의 프로세스를 관리 대상으로 삼지 않는다. 개별 PID의 /proc 접근이 거부되거나 항목이 사라진 경우 해당 PID는 제외하고 나머지 접근 가능한 후보를 계속 검사한다. 따라서 접근 권한이 없는 프로세스 안에 동일 바이너리가 존재하더라도 이를 발견하거나 정리한다고 보장하지 않는다. 이는 의도한 권한 경계이며, 접근 불가 PID를 이유로 등록 앱의 시작·복구를 전역 차단하지 않는다. 다만 등록 앱의 경로/stat 등 앱 자체의 필수 식별 정보가 유효하지 않으면 해당 앱의 중복 정리나 재실행을 보류하고 오류를 기록한다.
+### 5.4 FD 정리
 
-### 7.3 재시작 및 실행 실패 backoff
+`close_unneeded_fds()`는 close_range syscall 경로를 우선 사용하고, 지원되지 않거나 실패하는 경우 RLIMIT_NOFILE 범위 등을 이용하는 fallback 경로를 갖는다. exec 오류 전달 FD 등 명시적으로 보존할 FD만 남긴다. 세부 fallback의 성공 여부는 실행 환경에서 검증한다.
 
-- 등록 앱의 실행 시도가 실패하거나 launchd가 추적하는 자식 프로세스가 종료되면 다음 실행 시도까지 1000ms(100ms 감시 주기 10회)의 backoff를 적용한다.
-- backoff 동안에는 해당 앱의 신규 실행을 시도하지 않는다. 다른 정적 등록 앱의 감시와 중복 복구는 계속 수행한다.
-- backoff는 앱별 상태이며, 전체 launchd 감시 루프를 지연시키지 않는다.
-- 1000ms 경과 후 실행을 재시도한다. 재시도 횟수 제한은 두지 않으며, 실행 실패가 지속되어도 100ms마다 반복 실행하거나 로그를 폭증시키지 않도록 한다.
-- 이 정책은 launchd의 정적 app_registry 범위 안에서만 적용하며, systemd의 launchd 데몬 재시작 정책을 대체하지 않는다.
+## 6. 자식 PID 추적 및 종료 회수
 
-## 8. 시그널 및 데몬 종료
+- `open_pidfd()`는 pidfd_open syscall을 이용한다.
+- pidfd를 epoll에 등록해 자식 종료를 감지한다.
+- `reap_pidfd()`는 waitid의 P_PIDFD 경로를 사용해 종료 상태를 회수하고, 지원/오류 상황에서 적절한 waitpid 경로를 처리한다.
+- 자식 생성 뒤 pidfd 확보에 실패하면 자식을 종료하고 회수한다.
+- pidfd epoll 등록 실패도 자식 종료 및 회수로 정리한다.
+- `handle_child_exit()`는 종료 로그를 기록하고 pidfd 기반 회수를 수행한다.
 
-초기화 과정에서 SIGTERM과 SIGINT를 차단하고 signalfd(SFD_CLOEXEC | SFD_NONBLOCK)를 epoll에 등록한다. 이벤트 루프에서 해당 시그널을 읽으면 begin_shutdown()을 호출한다.
+## 7. 중복 실행 탐지 및 복구
 
-종료 절차:
+### 7.1 탐지 범위
 
-1. 종료 상태로 전환해 감시 루프의 신규 실행을 막는다.
-2. 실행 중인 자식에게 SIGTERM을 보낸다.
-3. 실행 중인 자식이 있으면 5000ms one-shot 종료 유예 타이머를 설정한다.
-4. 유예 시간 안에 종료되지 않은 자식에게 SIGKILL을 보낸다.
-5. 모든 자식이 종료 상태가 되면 이벤트 루프를 빠져나와 파일 디스크립터와 메모리를 정리한다.
+`find_app_processes()`는 등록된 실행 파일을 stat하여 device/inode identity를 얻고, `/proc`의 숫자 PID 디렉터리에서 `exe` 링크 대상 identity를 비교한다. comm 또는 argv[0] 문자열만으로 동일 앱 여부를 판단하지 않는다.
 
-종료 타이머 생성 또는 epoll 등록에 실패하면 현재 코드는 자식에게 즉시 SIGKILL을 보내는 경로를 사용한다.
+후보 PID에 pidfd를 열고 생존 상태를 poll하여 PID 재사용 위험을 줄인다. 접근 거부, 사라진 PID, 읽기 실패 등 개별 후보는 정책에 따라 제외한다. 탐색 전체가 불완전하거나 등록 실행 파일 identity를 확인할 수 없는 앱 단위 오류는 해당 감시 주기의 실행/복구를 보류한다.
 
-## 9. 빌드 구성
+### 7.2 전체 중복 종료
 
-launchd/CMakeLists.txt 기준:
+동일 실행 파일 identity의 인스턴스가 2개 이상이면 `kill_matches()`가 매칭된 모든 인스턴스에 pidfd_send_signal 기반 SIGKILL을 보낸다. 특정 하나를 임의로 남기지 않는다. `recovery_pending` 상태에서 남아 있는 중복을 계속 정리한다.
 
-- CMake 최소 버전: 3.16
-- 프로젝트 언어: C
-- C 표준: GNU 확장을 허용하는 C11
-- 실행 파일: launchd
-- 현재 컴파일 소스: src/main.c
-- 경고 옵션: -Wall -Wextra -Wpedantic
-- Linux가 아닌 플랫폼에서는 CMake 구성 단계에서 오류를 발생시킨다.
+접근 가능한 검색 결과가 0개가 되고 launchd가 추적하던 자식의 종료 회수까지 완료되면 다음 100ms monitor 주기에 단일 인스턴스를 실행한다.
 
-빌드 명령:
+실행 중인 매칭 프로세스가 하나라면 launchd가 직접 실행한 프로세스인지 외부에서 실행된 프로세스인지 관계없이 새 인스턴스를 추가로 시작하지 않는다. 외부 프로세스를 launchd의 자식으로 편입하거나 단일 인스턴스를 강제 종료하지 않는다.
 
-    cmake -S . -B build
-    cmake --build build
+### 7.3 보장 범위
 
-실행 명령:
+- 중복 방지는 launchd가 접근할 수 있는 /proc 프로세스 집합 및 현재 실행 파일 device/inode에 한정된 best-effort다.
+- 권한상 접근할 수 없는 PID의 동일 바이너리를 탐지·종료한다고 보장하지 않는다.
+- 실행 파일 교체로 inode가 바뀌면 이전 inode로 실행 중인 프로세스는 새 바이너리 identity와 일치하지 않을 수 있다.
+- 미등록 앱과 시스템 서비스는 검색 후 종료하는 대상이 아니다.
+- 프로세스 탐색 권한을 높이거나 관리 범위를 시스템 전체로 넓히지 않는다.
 
-    ./build/launchd
+## 8. 감시 및 재시작 backoff
 
-현재 구현은 Linux의 pidfd_open() 시스템 호출과 관련 헤더 정의를 요구한다. 실행 환경의 커널 및 헤더 호환성을 별도로 확인해야 한다.
+monitor timer는 100ms 주기로 동작한다. 각 앱의 retry_ticks가 0보다 크면 매 monitor tick마다 감소시킨다. 시작 실패 시 10 tick(1000ms)을 설정하고, 추적 자식이 종료된 뒤에도 해당 앱의 재시작을 1000ms 지연한다. 이 지연은 앱별 상태다. retry 횟수 제한은 없다.
 
-## 10. 구현 현황과 설계 차이
+기동 성공 후에는 PID/pidfd 추적을 유지한다. 단일 외부 인스턴스가 이미 존재하면 새 프로세스를 만들지 않는다.
 
-| 항목 | 현재 소스 | 목표 또는 상태 |
-|---|---|---|
-| 정적 애플리케이션 레지스트리 | diagd 등록 | 기본 관리 대상 diagd |
-| 동일 앱 다중 실행 감지 | 구현 | 100ms 주기, 실행 파일 device/inode 비교 |
-| 중복 앱 전체 SIGKILL | 구현 | pidfd_send_signal로 해당 실행 파일의 모든 인스턴스 종료 |
-| 중복 복구 후 재실행 | 구현 | 전체 종료 및 회수 확인 후 다음 감시 주기에 단일 인스턴스 실행 |
-| 프로세스 생성 | fork + execve | 구현 |
-| 실행 오류 전달 | CLOEXEC 전용 파이프 | 구현 |
-| 시그널 이벤트 | signalfd + epoll | 구현 |
-| 자식 종료 감지 | pidfd + epoll | 구현 |
-| 종료 상태 회수 | waitid, 성공 확인 후 waitpid 대체 | 구현 |
-| 재시작 | 100ms 감시 루프에서 상태 확인 후 실행 | 실행 실패·자식 종료 후 앱별 1000ms backoff 적용 |
-| 주기적 상태 점검 | 반복 timerfd + epoll | 100ms 주기 구현 |
-| 종료 유예 | SIGTERM 후 5초 뒤 SIGKILL | 구현 |
-| 기본 관리 대상 | diagd | launchd와 동일 디렉터리의 실행 파일 |
-| IPC | 미구현 | 초기 범위 제외 |
-| GUI | 미구현 | GUI 없는 데몬 |
-| systemd 유닛 | systemd/dcu-launchd.service 존재 | 실제 호스트 설치·enable 상태는 별도 확인 |
+## 9. 종료 절차
 
-## 11. 후속 구현 및 검증 항목
+SIGTERM 또는 SIGINT가 signalfd로 수신되면 `begin_shutdown()`이 한 번만 실행된다.
 
-1. **실행 실패 backoff:** 시작 실패 및 자식 종료 후 1000ms 대기를 Ubuntu 런타임에서 검증 완료(2026-12-15). 앱별 독립 동작의 다중 등록 검증은 현재 정적 레지스트리가 diagd 하나이므로 별도 테스트 항목으로 남긴다.
-2. **시작 경합:** 자식의 즉시 종료, pidfd_open 실패, epoll 등록 실패 및 오류 파이프의 부분 응답을 검증한다.
-3. **권한 초기화:** 보조 그룹 처리, 권한 전환 순서 및 비특권 실행 조건을 검토한다.
-4. **systemd 배포 검증:** 저장소의 systemd/dcu-launchd.service 설치·enable 절차와 운영 호스트의 effective unit/drop-in, 부팅 자동 시작 및 재시작 동작을 검증한다.
-5. **운영 로그:** 자식 stdout/stderr 경로, 데몬 로그 수집 및 로그 보존 방식을 결정한다.
-6. **통합 테스트:** 정상 실행, 비정상 종료, 자동 재시작, 다중 등록, 동일 앱 중복 감지, 전체 종료, 다음 감시 주기 재실행, 무관한 프로세스 보호, 프로세스 검색 권한 오류, SIGTERM/SIGINT 종료 및 유예 시간 초과를 검증한다.
+1. shutting_down을 설정하고 새로운 앱 시작/감시를 중단한다.
+2. 추적 중인 자식에 SIGTERM을 보낸다.
+3. 자식이 남아 있으면 5000ms one-shot timerfd를 epoll에 등록한다.
+4. timer 만료 시 남아 있는 자식에 SIGKILL을 보낸다.
+5. 모든 추적 자식이 회수되면 event loop를 빠져나온다.
+6. timerfd, pidfd, 메모리 및 epoll/signalfd 리소스를 닫고 종료한다.
 
-## 12. 설계 원칙
+shutdown timer 생성/등록에 실패하면 자식에 SIGKILL을 즉시 보내는 fallback을 사용한다.
 
-- systemd는 데몬을 감독하고 launchd는 등록된 자식 프로세스를 관리한다.
-- 관리 대상은 코드에 정적으로 등록된 애플리케이션으로 한정한다. 접근 불가한 /proc PID는 중복 탐색에서 제외하며, 시스템 전체 프로세스 정리 기능으로 확장하지 않는다.
-- 이벤트 처리는 epoll 루프에 통합하고 시그널은 signalfd, 자식 종료는 pidfd로 처리한다.
-- 실행은 fork와 execve로 수행하며 초기화 오류는 전용 오류 파이프로 전달한다.
-- 동일 앱 중복 실행 시 임의의 인스턴스를 남기지 않고 전체 종료 후 다음 100ms 주기에 단일 인스턴스로 복구한다.
-- 실제 구현 상태와 향후 목표 설계를 문서에서 명확히 구분한다.
-- 구현 또는 검증되지 않은 기능을 완료된 것으로 기술하지 않는다.
-- 설계 결정이나 소스 구현이 변경되면 이 문서를 함께 갱신한다.
+## 10. 함수 인벤토리
 
+| 함수 | 책임 |
+|---|---|
+| `resolve_sibling_executable` | /proc/self/exe 기반 sibling 바이너리 경로 생성 |
+| `log_errno` | operation/app별 errno 로그 |
+| `add_epoll_fd`, `remove_epoll_fd` | epoll FD 등록/해제 |
+| `create_timer`, `create_monitor_timer` | timerfd 생성 및 설정 |
+| `report_child_error`, `child_fail`, `stage_name` | 자식 오류 구조체 전달 및 단계명 변환 |
+| `reset_child_signal_state` | 자식 signal disposition/mask 초기화 |
+| `redirect_one` | 지정 파일을 표준 FD로 연결 |
+| `close_unneeded_fds` | 보존 FD 외 불필요 FD 정리 |
+| `child_exec` | 자식 초기화 및 execve |
+| `read_exec_result` | CLOEXEC 오류 pipe 응답 판정 |
+| `open_pidfd` | pidfd_open |
+| `close_matches` | 프로세스 후보 pidfd/배열 자원 해제 |
+| `pidfd_alive` | poll 기반 PID 생존 확인 |
+| `find_app_processes` | 등록 바이너리와 /proc exe identity 비교 |
+| `kill_matches` | 모든 중복 인스턴스 SIGKILL |
+| `monitor_apps` | 앱별 존재/중복/recovery/backoff 판단 |
+| `reap_pidfd` | 자식 종료 상태 회수 및 pidfd 해제 |
+| `start_app_once` | fork, 오류 pipe, pidfd 확보 및 추적 등록 |
+| `start_app` | 시작 실패 시 1000ms backoff 설정 |
+| `begin_shutdown` | SIGTERM 및 종료 유예 시작 |
+| `all_apps_stopped` | 모든 추적 자식 종료 여부 |
+| `handle_child_exit` | 자식 종료 로그 및 회수 |
+| `initialize_signals` | SIGTERM/SIGINT block 및 signalfd 생성 |
+| `handle_signal_events` | signalfd 이벤트 처리 |
+| `main` | registry, epoll, timer, signal, process lifecycle 통합 |
 
-## 13. 중복 감지 범위 확정: 정적 등록 앱만 대상으로 함 (2026-12-13)
+## 11. 비목표 및 미구현
 
-사용자 결정에 따라 중복 실행 감지·복구의 대상과 권한 경계를 다음과 같이 확정한다.
+- 동적 앱 등록 및 외부 설정 파일 파싱
+- 임의 프로세스 또는 시스템 전체 프로세스 관리
+- IPC/API 및 GUI
+- systemd 기능 대체
+- 모든 권한 경계를 넘는 절대적 중복 방지
+- 보조 그룹 초기화 및 복잡한 사용자 권한 정책 자동화
+- 바이너리 교체 중 구버전 inode 프로세스의 동일 앱 판정 보장
 
-- 대상 앱: src/main.c의 정적 app_registry에 하드코딩된 항목만 관리한다. 레지스트리에 없는 앱, 시스템 서비스 및 임의의 프로세스는 관리·종료하지 않는다.
-- 후보 프로세스: 등록 앱의 실행 파일 경로에서 얻은 device/inode와 일치하는 프로세스만 해당 앱의 인스턴스 후보로 취급한다. 이름(comm)이나 argv 문자열만으로 판정하지 않는다.
-- 접근 불가 PID: /proc/<pid> 또는 /proc/<pid>/exe를 읽을 권한이 없는 PID는 탐색 대상에서 제외하고 다음 PID를 계속 검사한다. 해당 PID를 중복으로 간주하거나 신호를 보내지 않는다.
-- 복구 정책: 접근 불가 PID가 있다는 이유만으로 등록 앱의 시작·복구를 전역 차단하지 않는다. 접근 가능한 후보 집합에서 중복 여부를 판단한다.
-- 보장 범위: 현재 실행 권한으로 볼 수 없는 프로세스 내부의 동일 바이너리는 탐지·정리할 수 없다. 따라서 중복 방지는 접근 가능한 프로세스 집합과 등록 앱에 한정된 best-effort 보장이다.
-- 오류 구분: 개별 PID 접근 거부·PID 소멸은 건너뛰되, 등록 앱의 실행 파일 자체가 없거나 stat/device/inode를 구할 수 없는 앱 단위 오류는 그 앱의 정리·재실행을 보류하고 오류를 기록한다.
-- 안전 조건: 종료 신호는 등록 앱과 identity가 일치하고 pidfd로 대상 PID의 생존을 재확인한 프로세스에만 보낸다. 미등록 앱이나 식별이 불확실한 PID에는 신호를 보내지 않는다.
+## 12. 검증 기준
 
-이 정책은 시스템 전체 프로세스 검색 경고를 없애기 위해 권한을 높이는 대신, 중복 감지 범위를 애플리케이션 레지스트리로 제한하는 설계다. 실제 소스 동작 변경 및 빌드·런타임 검증은 별도 구현 작업이며, 이 문서 반영만으로 코드가 변경된 것은 아니다.
+변경 시 최소한 Linux CMake configure/build를 수행하고, 영향 범위에 맞춰 다음을 검증한다.
 
+- 실행 파일 경로 및 fork/exec 성공
+- 각 child setup stage 오류 전달과 EOF/부분 구조체 구분
+- pidfd 확보·등록 실패 시 자식 정리
+- 정상 종료 및 비정상 종료 회수
+- 시작 실패 및 자식 종료 각각의 1000ms backoff
+- 단일 인스턴스 유지, 2개 이상 중복 전체 종료, 종료 확인 후 재실행
+- 접근 불가 PID 및 무관한 프로세스 보호
+- SIGTERM/SIGINT 및 5초 종료 유예
+- 여러 registry entry를 추가한 경우 앱별 상태 독립성
 
-## 14. main 기준 레지스트리 및 systemd 연동 정정 (2026-12-14)
+기존 main 검증 이력(2026-12-15)은 시작 실패 backoff와 자식 종료 backoff를 격리 테스트로 확인했다. 테스트하지 않은 경로를 통과로 간주하지 않는다.
 
-이 절은 앞선 문서의 초기 상태 설명을 대체하며, main 브랜치의 실제 파일을 기준으로 한다.
+## 13. 변경 규칙
 
-- launchd/src/main.c의 app_registry에는 diagd_config가 등록되어 있다. 현재 등록 앱은 diagd 하나다.
-- launchd는 이 등록 항목을 시작하고 자식 PID/pidfd를 추적하며 100ms 감시 루프에서 실행 파일 identity와 중복 실행 상태를 관리한다.
-- 저장소에는 systemd/dcu-launchd.service가 존재한다. ExecStart는 설치 경로의 launchd 실행 파일을 실행하며, 서비스 계정·환경변수·sandbox 및 capability 제한을 선언한다.
-- 저장소 unit의 기본 환경은 loopback bind/allow-list, TCP 47000, DIAGD_DRY_RUN=1이다. NoNewPrivileges=true, 빈 CapabilityBoundingSet 등도 선언되어 있다.
-- 위 내용은 저장소에 커밋된 기본 unit의 정의다. 실제 운영 환경에서 drop-in 또는 별도 설정이 적용되면 effective 설정은 달라질 수 있으므로 systemctl cat과 systemctl show로 확인해야 한다.
-- 따라서 systemd 유닛의 저장소 존재 여부와 운영 호스트의 설치·활성화·현재 적용 상태를 서로 다른 검증 항목으로 취급한다.
-
-
-## 15. launchd 관리 범위 유지 결정 (2026-12-14)
-
-사용자 결정에 따라 launchd의 기존 설계와 책임 범위를 유지한다. launchd를 범용 프로세스 관리자나 동적 서비스 관리자로 확장하지 않는다.
-
-- **등록 방식:** 관리 대상은 `src/main.c`의 `app_registry`에 코드로 하드코딩된 앱만 허용한다. 런타임 동적 등록이나 외부 설정 파일을 통한 임의 앱 추가는 범위에 포함하지 않는다.
-- **핵심 책임:** 정적 등록 앱의 실행 상태를 확인하고, 동일 등록 앱의 중복 실행을 방지한다. 현재 구현에 포함된 등록 앱 시작·자식 추적·중복 복구 흐름은 이 목적을 위한 내부 동작으로 유지한다.
-- **프로세스 경계:** 미등록 앱, 시스템 서비스 및 그 밖의 임의 프로세스는 launchd의 관리·종료 대상이 아니다. 중복 판정과 종료는 등록 앱의 실행 파일 identity가 확인된 접근 가능한 프로세스에만 한정한다.
-- **비목표:** 전체 프로세스 정리, 임의 프로세스 감시·종료, 동적 앱 등록, 범용 작업 스케줄링 및 systemd 대체 기능을 추가하지 않는다.
-- **변경 원칙:** 안정성·오류 처리 개선은 위 범위 안에서만 수행한다. 관리 범위나 핵심 책임을 넓히는 변경은 별도 사용자 합의 없이는 진행하지 않는다.
-
-이 결정은 설계 범위에 대한 기준이다. 이번 문서 변경으로 소스 코드나 Ubuntu 운영 환경은 변경하지 않았다.
-
-
-## 16. 정적 등록 앱 실행 및 중복 방지 검토 (2026-12-14)
-
-### 확인된 구현
-
-- 관리 대상은 app_registry에 정적으로 등록된 항목뿐이다. 현재 등록 항목은 diagd_config 하나이며, 동적 등록이나 전체 프로세스 관리 기능은 없다.
-- 감시 주기는 100ms이며, 등록 실행 파일의 stat() 결과인 device/inode와 /proc/<pid>/exe의 device/inode를 비교한다. comm 또는 argv[0]만으로 판정하지 않는다.
-- PID별 pidfd를 확보하고 생존 여부를 확인한 뒤, 중복 종료에도 pidfd 기반 SIGKILL을 사용해 PID 재사용에 따른 오발 신호 위험을 줄인다.
-- 중복이 2개 이상 발견되면 발견된 모든 인스턴스를 종료 대상으로 삼는다. 복구 대기 상태에서는 남은 인스턴스를 계속 종료하고, 검색 결과가 0개이며 launchd가 추적하던 자식의 회수까지 끝난 뒤 단일 인스턴스를 재실행한다.
-- 실행 중인 인스턴스가 하나면 launchd가 직접 시작한 프로세스인지 외부에서 시작된 프로세스인지와 관계없이 추가 실행하지 않는다.
-- 프로세스 검색 자체가 불완전하거나 등록 실행 파일의 identity를 확인할 수 없으면 해당 주기에서 신규 실행을 보류한다. 개별 PID의 접근 거부·소멸은 정책에 따라 해당 후보만 제외한다.
-
-### 보장 범위와 한계
-
-- 중복 방지는 launchd가 열람할 수 있는 /proc 프로세스 집합과 등록 실행 파일의 현재 device/inode identity에 한정된 best-effort 보장이다. 접근 불가 PID 안의 동일 바이너리를 탐지·종료한다고 보장하지 않는다.
-- 실행 파일이 교체되어 device/inode가 바뀌면, 이전 inode로 실행 중인 프로세스는 새 파일 identity와 일치하지 않을 수 있다. 따라서 바이너리 교체·업데이트 중 구버전 프로세스까지 같은 앱으로 정리하는 동작은 현재 구현의 보장 범위가 아니다.
-- 외부에서 실행된 단일 인스턴스는 종료하거나 launchd의 자식으로 편입하지 않는다. 단지 추가 인스턴스 생성을 억제한다.
-- 실행 실패 및 추적 자식 종료 후 앱별 1000ms backoff가 구현되어 있다. 재시도 횟수 제한은 없으며, Ubuntu 런타임에서 시작 실패와 자식 종료 두 경로의 간격을 별도 검증했다(2026-12-15).
-- 정적 레지스트리 항목을 추가할 때는 실행 경로, argv, 환경, 작업 디렉터리, 표준 입출력 및 권한 전환 설정을 코드에 함께 정의하고 빌드·중복 복구 테스트를 수행해야 한다.
-
-### 판정
-
-현재 구현은 사용자가 확정한 범위인 사전 등록된 앱만 실행하고 해당 앱의 중복 실행을 방지하는 기본 설계와 부합한다. 다만 이를 모든 시스템 프로세스에 대한 절대적인 단일 실행 보장으로 표현해서는 안 된다. 위의 접근 권한 및 실행 파일 교체 한계를 명세의 보장 조건으로 적용한다.
-
-이번 검토는 main 브랜치의 설계 문서와 소스 코드 대조이며, 소스 수정·빌드·Ubuntu 운영 환경 테스트를 수행한 것은 아니다.
-
-
-## 17. Ubuntu 빌드 및 재시작 backoff 런타임 검증 (2026-12-15)
-
-- 검증 기준 커밋은 GitHub main의 `d5b6ca7a2b3188da94b043cbb336c2c717d988f7`이다. Ubuntu의 기존 `~/DCU` 작업 트리는 로컬 수정 및 미추적 산출물이 있어 변경하지 않고, `/tmp/dcu-verify`의 detached worktree에서 검증했다.
-- `cmake -S /tmp/dcu-verify/launchd -B /tmp/dcu-verify/launchd/build` 및 `cmake --build /tmp/dcu-verify/launchd/build --parallel 2`가 성공했다. Linux x86-64 ELF launchd 실행 파일이 생성됐다.
-- 시작 실패 경로는 실행 권한이 없는 sibling `diagd` 테스트 파일을 사용했다. 2.6초 실행 동안 `start failed; retry delayed by 1000ms`가 3회 발생했으며 100ms마다 재시도하는 동작은 관찰되지 않았다.
-- 추적 자식 종료 경로는 즉시 종료하는 임시 sibling `diagd` 스크립트를 사용했다. 3.4초 실행 동안 자식 실행 3회 및 종료 후 backoff 로그 3회를 확인했다. 실행 간격은 1105ms 및 1100ms였다.
-- 두 런타임 테스트는 격리 디렉터리와 임시 프로세스만 사용했다. 운영 `dcu-launchd.service`, 설치된 launchd/diagd 바이너리, 운영 설정 및 재부팅 상태는 변경하지 않았다.
-- 현재 정적 app_registry에는 diagd 하나만 등록되어 있어 다중 앱 동시 backoff 독립성은 별도 검증하지 않았다. 기존 프로세스 탐색 정책에 따라 접근 불가 PID 경고가 관찰될 수 있으며, 권한 상승이나 탐색 범위 확대는 하지 않았다.
-
-
-### 5.3 오류 파이프의 목적과 성공 판정
-
-`error_pipe`는 launchd와 자식 사이의 시작 핸드셰이크 전용 단방향 IPC다. diagd의 런타임 명령 채널이나 stdout/stderr 로그 채널이 아니다.
-
-- `pipe2(error_pipe, O_CLOEXEC)`로 양 끝을 만들고 fork 후 자식은 읽기 끝을, 부모는 쓰기 끝을 닫는다.
-- 자식은 시그널 상태, 표준 입출력, 작업 디렉터리, 선택적 그룹/사용자 ID, FD 정리를 마친 뒤 `execve()`를 호출한다.
-- 준비 단계 또는 execve가 실패하면 자식은 `child_fail()`을 통해 실패 단계와 errno를 파이프에 기록한다. 부모는 구조체를 읽어 정확한 실패 위치를 로그로 남긴다.
-- execve 성공 시 커널이 close-on-exec FD를 닫는다. 부모가 오류 데이터 없이 EOF를 받으면 정상적인 자식 실행 경로에서 exec 전환 성공으로 판정한다. 부분 구조체 뒤 EOF는 malformed response이며 성공으로 취급하지 않는다.
-- 부모는 파이프 결과와 별개로 pidfd를 확보한다. 실행 확인 후 pidfd를 epoll에 등록해야 launchd의 자식 추적이 완성된다.
-
-**설계 이유:** 자식의 준비/실행 실패를 구조화된 데이터로 부모에게 전달하면서, 성공 메시지를 별도로 보내는 프로토콜 없이 close-on-exec의 자동 FD 종료를 성공 신호로 재사용한다. 이로써 로그 출력에 의존하지 않는 실행 판정과 exec 이후 불필요 FD 상속 방지를 함께 달성한다.
-
-**경계 및 한계:** 오류 파이프는 시작 핸드셰이크만 담당한다. 실행 이후 생존 여부는 pidfd/epoll과 waitid(P_PIDFD) 또는 waitpid 대체 경로가 담당한다. 오류 보고 전에 자식이 예기치 않게 종료되는 경우에도 EOF가 발생할 수 있으므로 EOF 자체를 장기 생존 보장으로 해석하지 않는다. pidfd 종료 감시를 함께 유지해야 한다.
-
-
-### 5.4 read_exec_result()의 EOF 의미와 FD 소유 관계
-
-부모가 `read_exec_result()`에서 EOF를 읽는다는 것은 **부모의 읽기 FD가 닫혔다는 뜻이 아니다.** 부모의 `error_pipe[0]`는 계속 열려 있으며, 자식 쪽 파이프 쓰기 끝을 보유한 모든 FD가 닫혔고 읽을 데이터가 남아 있지 않을 때 `read()`가 0을 반환한다.
-
-- `fork()` 직후 부모는 `error_pipe[1]`을 닫고 `error_pipe[0]`을 읽기용으로 유지한다. 자식은 `error_pipe[0]`을 닫고 `error_pipe[1]`을 오류 보고용으로 유지한다.
-- 정상적인 `execve()` 성공 시 커널은 자식의 exec 전환 과정에서 `O_CLOEXEC`가 설정된 쓰기 FD를 닫는다. 오류 바이트가 기록되지 않았고 다른 쓰기 FD도 남아 있지 않으면 부모의 `read()`는 EOF(반환값 0)를 보고한다. 부모는 이 결과를 정상적인 exec 성공 경로로 해석한다.
-- `execve()` 실패 시 자식은 기존 코드 흐름으로 돌아와 `child_fail()`을 실행하고 실패 단계 및 errno가 담긴 `struct child_error`를 쓰기 FD로 기록한다. 부모는 EOF가 아니라 이 오류 구조체를 읽어 실패를 판정한다.
-- 오류 구조체의 일부만 읽은 뒤 EOF가 오면 완전한 성공 신호가 아니라 잘못된/불완전한 응답이다. 오류 데이터 없이 EOF인 경우와 구분해야 한다.
-- EOF는 파이프의 쓰기 측이 모두 닫혔음을 나타낼 뿐, 자식이 이후에도 살아 있음을 보증하지 않는다. 예를 들어 자식이 오류 보고 전에 예기치 않게 종료해도 EOF가 발생할 수 있다. 따라서 pidfd 확보 및 epoll 등록, 종료 이벤트 처리와 wait 계열 회수는 별도의 생명주기 감시 절차로 유지한다.
-
-**판정 요약:** 정상 자식 실행 경로에서 오류 데이터 없는 EOF는 exec 전환 성공을 뜻한다. 오류 구조체 수신은 자식 초기화/exec 실패를 뜻한다. EOF를 부모 FD 종료 또는 자식의 지속 생존으로 오해하지 않는다.
+`src/main.c`, CMake 또는 실행 정책을 변경하면 이 SPEC을 같은 변경에서 갱신한다. 구현 상태와 목표를 분리하고, best-effort 제한을 절대 보장으로 표현하지 않는다.
