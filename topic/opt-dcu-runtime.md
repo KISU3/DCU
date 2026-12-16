@@ -93,3 +93,13 @@ systemd (dcu.service)
 - `/opt` 바로 아래에는 `dcu`만 존재한다. DCU 실행 파일·소스·빌드·설정·상태는 모두 `/opt/dcu`에 있고, systemd가 요구하는 unit 파일 및 enable symlink만 표준 systemd 경로에 남긴다. 기존 helper 경로, sudoers, 별도 `/etc/dcu`, `/var/lib/dcu*` 구성은 존재하지 않는다.
 - 전환 백업은 검증 완료 후 삭제했다. secret, replay 상태, resetreason 상태는 보존했다.
 - 실제 reboot는 수행하지 않았다.
+
+
+## 2026-12-17 full-source rewrite 운영 바이너리 반영
+
+- 사용자의 명시적 승인으로 main merge commit `d2a4b2cd7780aea1c935d668f80fefe279dfcf02`에 해당하는 새 launchd, diagd, privileged helper를 운영 `/opt/dcu/bin`에 반영했다.
+- 기존 production CMake cache의 `RelWithDebInfo`와 `DIAGD_HELPER_ENABLE_REAL_REBOOT=ON` 및 기존 helper/secret/replay/resetreason 경로를 유지했다.
+- 교체 전 세 바이너리를 `/opt/dcu/state/deploy-backup-20261217-full-rewrite`에 보존했다.
+- 설치 권한은 launchd/diagd `root:root 0755`, helper `root:dcu-diagd 4750`로 기존 운영 권한 모델을 유지했다.
+- `dcu.service` 재시작 후 active/enabled, launchd → diagd 프로세스, TCP 47000 listener를 확인했다. diagd는 resetreason 0을 로드하고 authenticated listener를 시작했다.
+- 이 배포에서 실제 Ubuntu reboot는 실행하지 않았다. 재부팅 syscall의 실제 동작은 별도 승인·테스트 대상으로 남긴다.
