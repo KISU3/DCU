@@ -131,3 +131,16 @@ launchd가 `fork()`로 만든 자식 프로세스의 초기화 및 `execve()` �
 - 운영 바이너리와 helper의 배포 후 SHA-256을 확인했다. root 전용 rollback 사본은 회귀 검증이 끝날 때까지 보존한다.
 - 이번 배포에서는 실제 시스템 reboot를 수행하지 않았다. 따라서 수정본의 운영 설치와 서비스 기동/인증 조회는 확인됐지만, 실제 reboot 후 marker 1이 보존되어 첫 조회에서 `RESET_REASON 1`이 반환되는 end-to-end 검증은 별도 승인 후 남아 있다.
 - 공개 기록에는 실제 접속 주소, 계정명, 호스트명, 개인키 경로 및 인증 비밀값을 포함하지 않는다.
+
+
+## 2026-12-16 실제 diagd 경유 재부팅 Reset Reason end-to-end 검증 성공
+
+- 운영 diagd의 현재 resetreason 캐시를 재부팅 전 Windows DPAPI 인증 BAT로 조회해 `RESET_REASON 0`을 확인했다.
+- Windows `diagd-reboot.bat`에서 사용자가 승인한 `REBOOT` 확인 문자열을 입력해 diagd 인증 `reboot` 요청을 전송했다. 요청 후 TCP 연결이 종료되며 응답 줄을 읽지 못했지만, 이는 reboot 요청 처리 중 연결이 닫힌 상황과 일치한다.
+- Ubuntu의 새 boot ID 및 boot 시작 시각이 변경된 것을 확인했다. 새 boot 시작 시각은 2026-12-16 16:32:17 KST다.
+- 새 부팅의 systemd journal에서 launchd가 diagd를 시작한 뒤 초기 두 인스턴스가 주소 할당 경합으로 `bind/listen: Cannot assign requested address`를 기록하고 종료된 것을 확인했다. 이어 시작된 diagd 인스턴스가 `resetreason loaded: 1`을 기록한 다음 authenticated listener를 정상 시작했다.
+- 이 journal 순서는 listener 준비 전에 marker를 소비하지 않도록 한 수정이 실제 운영 재부팅의 네트워크 초기화 경합에서도 동작했음을 보여준다. 첫 bind 실패 후 재시작된 인스턴스가 1을 읽었다.
+- Windows DPAPI 인증 GET_RESET_REASON BAT가 `Ubuntu RESET_REASON 1`, 종료 코드 0을 반환했다. 이는 실제 diagd 인증 reboot 요청 → Ubuntu 재부팅 → marker 적재 → listener 서비스 → Windows 인증 조회의 end-to-end 성공 결과다.
+- 재부팅 후 `dcu.service` active/enabled, launchd PID 및 diagd child PID, TCP 47000 listener를 확인했다. helper는 `root:dcu-diagd 4750`을 유지했다.
+- RESET_REASON 조회는 1회 수행했다. 조회 후에도 메모리 캐시의 반복 조회 일관성까지 검증한 것은 아니므로 해당 항목은 별도 추가 검증으로 남긴다.
+- 실제 주소, 계정명, 호스트명, 개인키 경로 및 인증 비밀값은 기록하지 않는다.
