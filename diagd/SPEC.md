@@ -96,6 +96,22 @@ ctest --test-dir build/diagd --output-on-failure
 - send/write는 EINTR 및 부분 쓰기를 처리한다.
 - helper 자식 종료 대기는 1000ms 제한이며, timeout 시 SIGKILL 및 bounded reap을 시도한다. 아직 종료되지 않은 자식은 pending 상태로 보관하고 다음 요청을 UNAVAILABLE로 거부한다.
 
+
+### 4.4 Bind 실패와 재기동 책임
+
+- diagd는 설정된 IPv4 주소에 bind/listen을 시도한다. 주소가 아직 로컬 인터페이스에 할당되지 않은 경우(예: 부팅 중 Tailscale 주소 준비 전) bind는 `EADDRNOTAVAIL`(`Cannot assign requested address`)로 실패할 수 있다.
+- 현재 diagd 자체에는 주소가 준비될 때까지 대기하는 별도 retry loop가 없다. listener 초기화 실패는 시작 실패로 처리되어 프로세스가 종료된다.
+- 재시작 책임은 상위 launchd에 있다. launchd는 자식 시작 실패 후 앱별 1000ms backoff를 적용하고 diagd를 다시 실행한다. 따라서 주소가 준비되면 후속 실행에서 bind/listen이 성공한다.
+- 이 재시도는 launchd의 일반적인 자식 시작 실패 정책을 이용한 복구이며, Tailscale 준비 완료를 직접 감지하거나 특정 횟수 안에 성공을 보장하지 않는다. 재시도 횟수 제한은 없고, 계속 실패하면 반복 재시작과 로그가 발생할 수 있다.
+- listener bind/listen 성공 뒤에만 resetreason marker를 소비한다. 따라서 bind 실패로 diagd가 재시작되는 동안 marker는 소비되지 않는다.
+
+### 4.5 Reboot 응답과 TCP 연결 종료
+
+- helper는 reboot marker 기록 후 `REBOOTING` 응답을 flush하고 reboot syscall을 호출한다. 실제 시스템 종료가 시작되면 TCP 연결이 응답 전달 직후 또는 클라이언트가 결과 줄을 읽기 전에 끊길 수 있다.
+- Windows reboot 도구에서 인증 프레임 전송 뒤 `ReadLine`이 EOF 또는 socket 예외를 반환하는 것은 reboot로 인한 연결 종료와 양립 가능한 결과다. 단, 연결 종료만으로 서버가 reboot 요청을 수락했다고 확정할 수는 없다.
+- 클라이언트는 이 상황을 일반적인 인증 실패와 구분해 “요청 전송 후 연결이 종료됨; 재접속하여 상태 확인 필요”로 안내해야 한다. 재접속 후 인증된 Reset Reason 조회에서 `RESET_REASON 1`을 확인하는 것이 marker 기반 reboot 완료 검증 절차다.
+- `DRY-RUN`은 명시적 서버 응답을 받은 경우에만 reboot 미수행으로 판정한다. `REBOOTING`은 명시적 응답을 받은 경우 요청 수락 응답으로 판정한다. EOF/예외는 결과 미확정 상태이며 성공 또는 실패로 단정하지 않는다.
+
 ## 5. 네트워크 프로토콜: DCU1
 
 모든 프레임은 ASCII 한 줄이며 LF로 끝난다. 프로토콜은 HMAC 인증을 제공하지만 전송 내용을 암호화하지 않는다. 신뢰된 LAN/VPN에서만 사용하고 공용 인터넷에 직접 노출하지 않는다.
