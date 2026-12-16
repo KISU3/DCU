@@ -208,7 +208,7 @@ listener가 bind/listen에 성공한 다음 `load_reset_reason()`이 helper의 `
 
 ### 7.2 소비 규칙
 
-helper는 `DCU_RESET_REASON_DIR/resetreason`을 dirfd/openat 및 O_NOFOLLOW로 접근한다. 디렉터리와 파일의 소유권·권한·형식, marker 내용 0 또는 1을 검사한다. 유효한 marker는 소비 후 삭제하며, marker가 없으면 RESET_REASON 0을 반환한다. 손상되거나 안전하지 않은 marker는 임의로 유효 처리하지 않는다.
+helper는 `DCU_RESET_REASON_DIR/resetreason`을 dirfd/openat 및 O_NOFOLLOW로 접근한다. 디렉터리와 파일의 소유권·권한·형식, marker 내용 0 또는 1을 검사한다. 유효한 marker는 소비 후 삭제하며, marker가 없으면 RESET_REASON 0을 반환한다. 손상되거나 안전하지 않은 marker는 보존하고 helper를 비정상 종료하며 stdout에 RESET_REASON 프레임을 쓰지 않는다. 이 경우 diagd는 helper 실패로 판정해 기본값 0을 사용하되 `reset_reason_valid=false`를 유지한다.
 
 ### 7.3 저장 위치 주의
 
