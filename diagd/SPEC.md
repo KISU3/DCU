@@ -246,7 +246,7 @@ CMake 소스 기본값은 `/var/lib/dcu-resetreason`이지만 운영 통합 런�
 | `src/io.c` | `send_all`, `write_all` | 부분 전송/쓰기 및 EINTR 처리 |
 | `src/io.c` | `remaining_ms`, `read_line_timeout` | monotonic deadline 기반 bounded line read |
 | `src/protocol.c` | `allowed_peer`, `valid_hello`, `parse_port` | IPv4 allow-list, DCU1 HELLO 및 포트 입력 검증 |
-| `src/helper_client.c` | `reap_pending_child`, `terminate_child_bounded`, `wait_child_bounded` | helper 자식 회수 및 제한 종료 |
+| `src/helper_client.c` | `reap_pending_child`, `terminate_child_bounded`, `wait_child_bounded` | helper 자식 회수 및 제한 종료. `reap_pending_child`는 main loop가 호출하는 모듈 공개 함수 |
 | `src/helper_client.c` | `load_reset_reason`, `process_client` | listener-ready resetreason 적재, helper 실행 및 인증 프레임 중계 |
 | `src/reboot_helper.c` | `main` | 고정 action allow-list와 action dispatcher |
 | `src/auth.c` | `helper_run_authenticated_action` | challenge 생성, HMAC/TTL/replay 인증, DRY-RUN 또는 reboot action |
