@@ -20,11 +20,29 @@ chown root:root "$test_dir/resetreason"
 chmod 0644 "$test_dir/resetreason"
 run_expect "RESET_REASON 0"
 [[ ! -e "$test_dir/resetreason" ]]
+expect_invalid_marker() {
+    local output
+    if output="$("$helper" consume_reset_reason 2>/dev/null)"; then
+        echo "invalid resetreason marker unexpectedly accepted" >&2
+        exit 1
+    fi
+    [[ -z "$output" ]] || {
+        echo "invalid resetreason marker emitted a success frame: $output" >&2
+        exit 1
+    }
+    [[ -f "$test_dir/resetreason" ]] || {
+        echo "invalid resetreason marker was not preserved" >&2
+        exit 1
+    }
+}
 printf "x\n" > "$test_dir/resetreason"
 chown root:root "$test_dir/resetreason"
 chmod 0644 "$test_dir/resetreason"
-run_expect "RESET_REASON 0"
-[[ -f "$test_dir/resetreason" ]]
+expect_invalid_marker
+printf "1\nextra" > "$test_dir/resetreason"
+chown root:root "$test_dir/resetreason"
+chmod 0644 "$test_dir/resetreason"
+expect_invalid_marker
 rm -f "$test_dir/resetreason"
 ln -s /etc/passwd "$test_dir/resetreason"
 if "$helper" consume_reset_reason >/dev/null 2>&1; then echo "symlink marker unexpectedly accepted" >&2; exit 1; fi

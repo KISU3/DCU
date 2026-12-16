@@ -163,3 +163,11 @@ systemd-analyze verify /etc/systemd/system/dcu.service
 ## 11. 변경 규칙
 
 systemd unit, drop-in, 실행 경로, 계정, capability, sandbox 또는 환경 설정이 바뀌면 이 SPEC을 같은 변경에서 갱신한다. 저장소 정의와 운영 호스트의 effective 설정을 구분하고, systemd syntax 검증과 실제 서비스 상태 확인 결과를 별도로 기록한다.
+
+## 12. 2026-12-17 운영 상태 재확인
+
+- DeskMCP를 통한 Ubuntu 읽기 전용 점검에서 `/etc/systemd/system/dcu.service`가 enabled/active이고 drop-in은 없음을 확인했다. effective `ExecStart=/opt/dcu/bin/launchd`, User/Group `dcu-diagd`, capability bounding set `CAP_SYS_BOOT CAP_SETUID CAP_SETGID CAP_CHOWN`, AmbientCapabilities 비움, `NoNewPrivileges=no`였다.
+- 운영 프로세스 트리는 launchd → diagd 두 프로세스였으며, 실행 파일과 helper는 `/opt/dcu/bin`에 배치되어 있었다. helper는 `root:dcu-diagd 4750`, diagd/launchd는 `root:root 0755`였다.
+- `/opt/dcu/config/diagd.env`와 `diagd.key`는 각각 `root:root 0640`, `root:root 0600`; replay 디렉터리는 `root:root 0700`, resetreason 디렉터리는 `root:root`이며 group/other 쓰기가 없었다. 설정 값과 secret 내용은 조회·기록하지 않았다.
+- 기존 운영 CMake cache는 `RelWithDebInfo`, `DIAGD_HELPER_ENABLE_REAL_REBOOT=ON`, helper/secret/replay/resetreason compile-time 경로 모두 `/opt/dcu` 아래로 지정되어 있었다.
+- `/opt/dcu/src`는 이전 main 커밋의 root 소유 checkout이므로 이번 작업의 개발 소스 반영 대상으로 사용하지 않는다. 운영 설정·상태 파일과 기존 빌드/rollback 자료를 보존하고, 최신 소스는 격리 checkout에서 별도 빌드한다.

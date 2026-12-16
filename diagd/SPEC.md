@@ -1,8 +1,8 @@
 # diagd SPEC
 
-> 기준: `main` 브랜치의 `diagd/src/main.c`, `diagd/src/reboot_helper.c`, `diagd/CMakeLists.txt`, `diagd/tools/`, `diagd/tests/`
+> 기준: `diagd/src/`, `diagd/CMakeLists.txt`, `diagd/tools/`, `diagd/tests/`
 > 문서 원칙: 현재 코드 및 저장소의 배포 파일이 기준이다. 운영 호스트에서 확인한 값은 검증 이력으로 구분하며, 코드 기본값과 운영 override를 혼동하지 않는다.
-> 갱신일: 2026-12-16
+> 갱신일: 2026-12-17
 
 ## 1. 목적과 책임
 
@@ -16,17 +16,33 @@ diagd는 자체적으로 systemd나 launchd의 책임을 대체하지 않으며,
 
 | 경로 | 역할 |
 |---|---|
-| `src/main.c` | TCP 서버, 프로토콜 프레이밍, allow-list, helper 중계, resetreason 시작 적재 |
-| `src/reboot_helper.c` | secret 검증, HMAC-SHA-256, nonce replay 방지, resetreason 파일 관리, 선택적 reboot |
+| `src/main.c` | diagd 환경 설정, listener 초기화, signal 및 accept loop |
+| `src/diagd_internal.h` | 서버 모듈 간 공통 상수, 상태 및 함수 계약 |
+| `src/io.c` | socket/pipe line I/O, timeout 및 완전 전송 |
+| `src/protocol.c` | IPv4 allow-list, HELLO 판정, 포트 파싱 |
+| `src/helper_client.c` | helper fork/exec, challenge/auth 중계, bounded wait, resetreason 시작 적재 |
+| `src/helper_internal.h` | privileged helper 내부 함수 및 컴파일 옵션 계약 |
+| `src/reboot_helper.c` | helper action dispatch만 수행 |
+| `src/auth.c` | secret challenge, HMAC-SHA-256, TTL/replay 인증 및 action 결과 |
+| `src/secure_io.c` | secret 파일 검증, hex codec, 완전 쓰기 |
+| `src/replay.c` | replay record parsing 및 원자적 nonce DB 갱신 |
+| `src/reset_reason.c` | resetreason marker 소비 및 reboot 전 원자적 기록 |
 | `CMakeLists.txt` | Linux/C11 빌드, OpenSSL Crypto 연결, helper 및 테스트 타깃 |
 | `tests/test_resetreason_helper.sh` | helper의 resetreason 파일 소비·검증 테스트 |
 | `tests/test_resetreason_startup.sh` | listener 준비 전후 resetreason 소비 순서 및 오류 fallback 테스트 |
 | `tools/diagd-register.bat` | 32바이트 secret 생성·원격 설치·Windows DPAPI 보호 |
 | `tools/diagd-reboot.bat` | 사용자 확인 후 인증된 reboot 요청 |
 | `tools/diagd-get-resetreason.bat` | 인증된 resetreason 조회 |
-| `tools/install-diagd-security.sh` | helper, secret setter, 디렉터리 및 helper 전용 sudoers 설치 |
+| `tools/install-diagd-security.sh` | legacy helper/security 설치 경로 |
 | `tools/dcu-diagd-set-secret` | root 권한으로 secret을 설치하는 전용 도구 |
 | `tools/.gitignore` | 로컬 secret 및 생성물의 추적 방지 |
+| `deploy/dcu-diagd-test.service` | legacy DCU-REBOOT-V1 시험용 diagd unit; 현재 배포에 사용하지 않음 |
+| `deploy/dcu-reboot.service` | legacy DCU-REBOOT-V1 systemd reboot helper unit; 현재 helper 구조에서 사용하지 않음 |
+| `deploy/sudoers.dcu-reboot.template` | legacy DCU-REBOOT-V1 sudoers 예시; 설치 금지, 현재 고정 helper 권한 모델과 무관 |
+
+`deploy/` 아래 세 파일과 `AUTHENTICATED-REBOOT.md`는 폐기된 DCU-REBOOT-V1 대안의 이력 보존 자료다. 현재 DCU1 helper 배포에 설치하거나 활성화하지 않는다.
+
+서버 처리, privileged helper 인증, 상태 파일 처리를 별도 컴파일 단위로 분리한다. 분리는 내부 책임만 바꾸며 DCU1 wire protocol, helper action 이름, Windows BAT 입력/응답 계약은 유지한다.
 
 ## 3. 실행 및 빌드 모델
 
@@ -34,11 +50,12 @@ diagd는 자체적으로 systemd나 launchd의 책임을 대체하지 않으며,
 - `diagd`와 `dcu-diagd-reboot-helper`는 동일한 runtime output directory에 생성한다.
 - OpenSSL Crypto가 필요하다.
 - 컴파일 경고 옵션은 `-Wall -Wextra -Wpedantic`이다.
+- 모든 C 소스는 저장소 `RULES.md`의 K&R 중괄호 배치 규칙을 따른다.
 - diagd의 기본 helper 경로는 `/usr/libexec/dcu-diagd-reboot-helper`이며 CMake의 `DIAGD_HELPER_PATH`로 변경한다.
 - CMake cache 설정은 `DIAGD_OUTPUT_DIRECTORY`, `DIAGD_HELPER_PATH`, `DIAGD_SECRET_FILE`, `DIAGD_REPLAY_DIR`, `DIAGD_RESET_REASON_DIR`이다.
-- `DIAGD_ENABLE_REAL_REBOOT`은 diagd 타깃에 compile definition을 설정하지만, 현재 reboot syscall의 실질적인 컴파일 제어는 helper 타깃의 `DIAGD_HELPER_ENABLE_REAL_REBOOT` 및 `DCU_ENABLE_REAL_REBOOT`이다. 배포 시 helper 옵션을 반드시 확인한다.
+- `DIAGD_ENABLE_REAL_REBOOT`은 deprecated 호환 옵션이며 실제 효과가 없다. 실제 reboot syscall은 helper 타깃의 `DIAGD_HELPER_ENABLE_REAL_REBOOT` 및 `DCU_ENABLE_REAL_REBOOT`으로만 제어한다. 배포 시 helper 옵션을 반드시 확인한다.
 - CMake 소스 기본값은 helper의 실제 reboot 비활성(OFF), 반면 저장소의 `topic/opt-dcu-runtime.md`에 기록된 2026-12-16 운영 빌드는 실제 reboot 지원 ON이었다. 빌드 디렉터리의 cache와 운영 바이너리를 확인하지 않고 기본값만으로 운영 상태를 단정하지 않는다.
-- CTest는 `diagd_resetreason_helper` 및 `diagd_resetreason_startup` 두 테스트를 등록한다. 둘 다 root가 아니면 exit 77로 skip될 수 있다. startup 테스트는 helper 테스트 뒤 실행되며 resource lock을 공유한다.
+- CTest는 `diagd_resetreason_helper`, `diagd_resetreason_startup`, `diagd_protocol_self_test` 세 테스트를 등록한다. resetreason 두 테스트는 root가 아니면 exit 77로 skip될 수 있다. startup 테스트는 helper 테스트 뒤 실행되며 resource lock을 공유한다. protocol self-test는 root 권한이 필요하지 않다.
 
 일반 빌드 예:
 
@@ -191,7 +208,7 @@ listener가 bind/listen에 성공한 다음 `load_reset_reason()`이 helper의 `
 
 ### 7.2 소비 규칙
 
-helper는 `DCU_RESET_REASON_DIR/resetreason`을 dirfd/openat 및 O_NOFOLLOW로 접근한다. 디렉터리와 파일의 소유권·권한·형식, marker 내용 0 또는 1을 검사한다. 유효한 marker는 소비 후 삭제하며, marker가 없으면 RESET_REASON 0을 반환한다. 손상되거나 안전하지 않은 marker는 임의로 유효 처리하지 않는다.
+helper는 `DCU_RESET_REASON_DIR/resetreason`을 dirfd/openat 및 O_NOFOLLOW로 접근한다. 디렉터리와 파일의 소유권·권한·형식, marker 내용 0 또는 1을 검사한다. 유효한 marker는 소비 후 삭제하며, marker가 없으면 RESET_REASON 0을 반환한다. 손상되거나 안전하지 않은 marker는 보존하고 helper를 비정상 종료하며 stdout에 RESET_REASON 프레임을 쓰지 않는다. 이 경우 diagd는 helper 실패로 판정해 기본값 0을 사용하되 `reset_reason_valid=false`를 유지한다.
 
 ### 7.3 저장 위치 주의
 
@@ -209,8 +226,10 @@ CMake 소스 기본값은 `/var/lib/dcu-resetreason`이지만 운영 통합 런�
 
 ### 자동 테스트
 
-- `diagd_resetreason_helper`: marker 없음, 1 소비, 이후 기본 0, 0 소비, 잘못된 값, symlink 거부, group-writable directory 거부 등을 검증한다. root 권한이 없으면 skip(77)한다.
+- `diagd_resetreason_helper`: marker 없음, 1 소비, 이후 기본 0, 0 소비, 잘못된 값/길이의 marker 실패 및 보존, symlink 거부, group-writable directory 거부 등을 검증한다. root 권한이 없으면 skip(77)한다.
 - `diagd_resetreason_startup`: listener bind 실패 시 marker를 소비하지 않는지, listener 성공 뒤 소비되는지, helper 오류 시 기본 0으로 계속 서비스하는지 검증한다. root 권한이 없으면 skip(77)한다.
+
+CTest `diagd_auth_replay_integration`은 테스트 전용 helper의 실제 challenge-response 경계에서 정상 HMAC, 변조 MAC 거부, replay nonce 재사용 거부 및 reboot DRY-RUN을 검증한다. TCP listener, IPv4 allow-list, Windows BAT까지 포함한 네트워크 종단 간 검증은 아직 별도 후속 항목이다.
 - diagd 실행 파일의 `--self-test`: HELLO 허용/거부, port parser 경계 및 잘못된 문자열을 검증한다.
 
 ### 운영 검증과 안전 경계
@@ -227,38 +246,21 @@ CMake 소스 기본값은 `/var/lib/dcu-resetreason`이지만 운영 통합 런�
 - 저장소에 있는 legacy 보안 설치 스크립트의 sudoers 기반 배포 방식과 현재 `/opt/dcu` 운영 통합 방식은 별개다. 실제 설치된 helper 경로·권한·unit을 확인한 뒤 한 가지 모델만 운영 기준으로 취급한다.
 - `systemd/dcu-launchd.service` 및 `systemd/dcu.service`가 함께 저장소에 존재한다. 현재 운영 단일 서비스가 dcu.service라는 기록과 저장소 내 legacy unit 존재 사실을 구분한다.
 
-## 11. 소스 함수 인벤토리
+## 11. 소스 모듈 및 함수 인벤토리
 
-### `src/main.c`
-
-| 함수 | 책임 |
-|---|---|
-| `on_signal` | 종료 플래그 설정 |
-| `send_all`, `write_all` | 부분 전송/쓰기 및 EINTR 처리 |
-| `remaining_ms` | monotonic deadline 잔여 시간 계산 |
-| `read_line_timeout` | socket/pipe에서 제한 시간 내 printable ASCII line 읽기 |
-| `allowed_peer` | peer IPv4와 allow-list 비교 |
-| `valid_hello` | 허용된 HELLO 두 종류 판정 |
-| `parse_port` | 숫자 및 1~65535 포트 검증 |
-| `reap_pending_child` | 이전 helper 자식 비차단 회수 |
-| `terminate_child_bounded` | SIGKILL 후 제한 시간 내 자식 회수 |
-| `wait_child_bounded` | 자식 종료 제한 대기 및 timeout 정리 |
-| `load_reset_reason` | listener 준비 후 helper에서 one-shot 값 소비·메모리 적재 |
-| `process_client` | allow-list, HELLO, helper 실행, challenge/auth 중계, 결과 응답 |
-| `main` | 설정 검증, socket/listener, resetreason 적재, accept loop, 종료 정리 |
-
-### `src/reboot_helper.c`
-
-| 함수 | 책임 |
-|---|---|
-| `load_secret` | root 전용 32바이트 secret 안전 로드 |
-| `to_hex`, `hex_nibble`, `from_hex_32` | hex 인코딩/검증 |
-| `write_all` | 완전한 파일 쓰기 |
-| `parse_replay_record` | replay 레코드 형식 검증 |
-| `record_nonce` | lock 및 원자적 파일 갱신을 이용한 replay 방지 |
-| `consume_reset_reason` | 안전한 marker 읽기·검증·소비 |
-| `write_reset_reason` | reboot 전에 marker 원자적 기록 |
-| `main` | action 검증, challenge 생성, HMAC/TTL/replay 검증, 조회 또는 reboot 처리 |
+| 파일 | 함수 | 책임 |
+|---|---|---|
+| `src/main.c` | `on_signal`, `main` | 종료 플래그, 설정 검증, listener 및 accept loop |
+| `src/io.c` | `send_all`, `write_all` | 부분 전송/쓰기 및 EINTR 처리 |
+| `src/io.c` | `remaining_ms`, `read_line_timeout` | monotonic deadline 기반 bounded line read |
+| `src/protocol.c` | `allowed_peer`, `valid_hello`, `parse_port` | IPv4 allow-list, DCU1 HELLO 및 포트 입력 검증 |
+| `src/helper_client.c` | `reap_pending_child`, `terminate_child_bounded`, `wait_child_bounded` | helper 자식 회수 및 제한 종료. `reap_pending_child`는 main loop가 호출하는 모듈 공개 함수 |
+| `src/helper_client.c` | `load_reset_reason`, `process_client` | listener-ready resetreason 적재, helper 실행 및 인증 프레임 중계 |
+| `src/reboot_helper.c` | `main` | 고정 action allow-list와 action dispatcher |
+| `src/auth.c` | `helper_run_authenticated_action` | challenge 생성, HMAC/TTL/replay 인증, DRY-RUN 또는 reboot action |
+| `src/secure_io.c` | `load_secret`, `to_hex`, `hex_nibble`, `from_hex_32`, `write_all` | root secret 검증, hex 변환 및 완전 쓰기 |
+| `src/replay.c` | `parse_replay_record`, `record_nonce` | replay DB 레코드 검증 및 lock/atomic replace |
+| `src/reset_reason.c` | `consume_reset_reason`, `write_reset_reason` | one-shot marker 검증·소비 및 reboot marker 기록 |
 
 ## 11.1 인증 reboot 및 Reset Reason 아키텍처
 
@@ -291,3 +293,15 @@ helper는 `reboot`, `get_reset_reason`, `consume_reset_reason`의 고정 action�
 ## 13. 변경 규칙
 
 diagd 소스, CMake, Windows 도구, 테스트 또는 배포 방식이 바뀌면 이 문서를 같은 변경에서 갱신한다. 실제 코드에 없는 기능을 명세의 현재 구현으로 기록하지 않는다. 검증 결과는 명령·환경·성공/실패·skip 여부를 구분하고, 수행하지 않은 실제 reboot를 성공으로 표현하지 않는다.
+
+## 14. HMAC 인증 및 replay 통합 테스트
+
+- CTest의 `diagd_auth_replay_integration`은 별도 테스트 전용 helper 실행 파일을 사용한다. 운영 helper의 secret/replay/resetreason 경로를 공유하지 않는다.
+- 테스트 helper는 테스트 빌드 디렉터리 아래의 secret 파일과 replay 디렉터리를 compile definition으로 고정한다. 테스트 secret은 스크립트가 임의의 고정 32바이트 값으로 생성하며 root 소유·0600 권한을 적용한다.
+- 테스트는 helper의 실제 stdin/stdout challenge-response 경계를 통해 다음을 검증한다.
+  - 올바른 HMAC-SHA-256 응답과 신규 nonce는 `get_reset_reason`에서 `AUTH-OK` 및 종료 코드 0을 반환한다.
+  - MAC이 변조되면 `AUTH-FAILED` 및 종료 코드 2를 반환한다.
+  - challenge nonce가 이미 기록된 replay DB를 만나면 유효 MAC이어도 `AUTH-FAILED` 및 종료 코드 2를 반환한다.
+  - `reboot` action은 테스트 helper의 real-reboot 비활성 빌드에서 `DRY-RUN`을 반환한다. 실제 reboot syscall은 테스트에서 활성화하지 않는다.
+- 통합 테스트는 root 권한이 필요하므로 root가 아니면 CTest skip code 77로 처리한다.
+- 이 테스트는 helper 내부 인증·nonce 검증과 action dispatch를 검증한다. TCP listener, IPv4 allow-list 및 Windows BAT 전체를 포함한 종단 간 네트워크 테스트는 별도 범위다.
