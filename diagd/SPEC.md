@@ -260,6 +260,20 @@ CMake 소스 기본값은 `/var/lib/dcu-resetreason`이지만 운영 통합 런�
 | `write_reset_reason` | reboot 전에 marker 원자적 기록 |
 | `main` | action 검증, challenge 생성, HMAC/TTL/replay 검증, 조회 또는 reboot 처리 |
 
+## 11.1 인증 reboot 및 Reset Reason 아키텍처
+
+현재 구현의 인증 reboot 흐름은 다음과 같다.
+
+1. Windows 관리 도구는 DPAPI CurrentUser로 보호한 32바이트 secret을 복호화하고 TCP 연결 후 `DCU1 HELLO` 또는 `DCU1 HELLO GET_RESET_REASON`을 보낸다.
+2. diagd는 peer IPv4 allow-list를 검사하고 고정 action에 해당하는 privileged helper를 실행한다. diagd는 challenge와 인증 프레임을 중계하며 secret이나 HMAC을 직접 처리하지 않는다.
+3. helper는 연결별 256-bit nonce와 발급 시각을 생성하고 HMAC-SHA-256 응답, 30초 TTL, replay 저장소를 검증한다. MAC 비교는 constant-time으로 수행한다.
+4. reboot action은 실제 reboot 활성화 빌드에서 marker를 안전하게 기록하고 응답을 flush한 뒤 reboot syscall을 수행한다. 비활성 빌드는 DRY-RUN으로 종료한다.
+5. resetreason 조회는 diagd 시작 시 listener 준비가 완료된 뒤 helper가 marker를 한 번 소비해 메모리에 적재한 값을 반환한다. 조회 요청마다 marker 파일을 다시 읽지 않는다.
+
+helper는 `reboot`, `get_reset_reason`, `consume_reset_reason`의 고정 action만 허용한다. 임의 명령, 셸, 사용자 지정 경로 인자는 제공하지 않는다. 상세 프레임 형식, 파일 검증, 실패 응답 및 테스트는 이 SPEC의 5~9절을 단일 기준으로 한다.
+
+과거 `diagd/AUTHENTICATED-REBOOT.md`는 DCU-REBOOT-V1 및 sudoers/systemd helper unit 기반의 폐기된 설계다. 현재 구현의 설계 근거로 사용하지 않는다. 과거 통합 설계 기록은 `topic/launchd-diagd.md`에 남아 있지만 현재 동작 기준은 본 SPEC과 소스다.
+
 ## 12. 운영 계약 및 배포 불변조건
 
 이 절은 현재 운영 전환 이력에서 확인된 계약을 정리한다. 코드 기본값과 다를 수 있으므로 운영 배포 시 실제 CMake cache, compile definitions, 파일 메타데이터 및 systemd effective 설정을 확인한다.
