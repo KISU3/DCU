@@ -6,8 +6,14 @@ endif()
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
+
+set(LAUNCHD_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" CACHE PATH
+    "Directory for the launchd runtime binary")
 add_executable(launchd src/main.c src/child.c src/proc_scan.c src/supervisor.c)
 target_compile_options(launchd PRIVATE -Wall -Wextra -Wpedantic)
+set_target_properties(launchd PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${LAUNCHD_OUTPUT_DIRECTORY}"
+)
 include(CTest)
 if(BUILD_TESTING)
  add_executable(launchd-test-child tests/fake_diagd.c)
