@@ -1,7 +1,6 @@
 #include "helper_internal.h"
 
-int helper_run_authenticated_action(const char *action)
-{
+int helper_run_authenticated_action(const char *action) {
     unsigned char secret[32] = {0};
     unsigned char nonce[32] = {0};
     unsigned char expected[EVP_MAX_MD_SIZE] = {0};
@@ -87,7 +86,7 @@ int helper_run_authenticated_action(const char *action)
         return 2;
     }
 
-if (strcmp(action, "get_reset_reason") == 0) {
+    if (strcmp(action, "get_reset_reason") == 0) {
         puts("AUTH-OK");
         fflush(stdout);
         return 0;
