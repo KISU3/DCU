@@ -1,6 +1,6 @@
 # launchd SPEC
 
-> 기준: `launchd/src/main.c`, `launchd/CMakeLists.txt`, 관련 systemd unit
+> 기준: `launchd/src/`, `launchd/CMakeLists.txt`, `launchd/tests/`, 관련 systemd unit
 > 갱신일: 2026-12-16
 > 현재 정적 registry: diagd 1개
 
@@ -14,11 +14,17 @@ launchd는 Linux에서 코드에 정적으로 등록된 애플리케이션을 �
 
 | 경로 | 책임 |
 |---|---|
-| `src/main.c` | 레지스트리, fork/exec, 자식 초기화, pidfd, /proc 탐색, 중복 복구, 이벤트 루프, 종료 |
-| `CMakeLists.txt` | Linux 전용 C11 실행 파일 구성 및 경고 옵션 |
+| `src/main.c` | 정적 registry, sibling 경로, signalfd/epoll 이벤트 루프 |
+| `src/child.c` | 자식 signal/stdio/권한/FD 초기화, exec 오류 pipe |
+| `src/proc_scan.c` | pidfd 기반 /proc 탐색, 실행 파일 identity, 중복 PID 관리 |
+| `src/supervisor.c` | 앱 시작·회수·중복 복구·backoff·shutdown |
+| `src/launchd_internal.h` | 모듈 간 자료구조와 내부 함수 계약 |
+| `tests/fake_diagd.c` | 종료 신호를 처리하는 격리 자식 프로세스 |
+| `tests/test_supervisor.sh` | 최초 시작, 중복 전체 종료·단일 복구, 정상 shutdown 통합 테스트 |
+| `CMakeLists.txt` | Linux 전용 C11 실행 파일 및 CTest 구성 |
 | `SPEC.md` | 현재 구현 명세 |
 
-CMake는 최소 3.16, C11, GNU 확장을 사용하며 `-Wall -Wextra -Wpedantic`을 적용한다. 외부 라이브러리 링크 설정은 없다. 빌드 예:
+CMake는 최소 3.16, C11, GNU 확장을 사용하며 `-Wall -Wextra -Wpedantic`을 적용한다. 외부 라이브러리 링크 설정은 없다. CTest의 `launchd_supervisor_lifecycle`은 별도 임시 디렉터리에 launchd와 fake diagd를 복사해 프로세스 시작, 중복 인스턴스 전체 종료 후 단일 복구, SIGTERM shutdown을 검증한다. 빌드 예:
 
 ```sh
 cmake -S launchd -B build/launchd
@@ -151,35 +157,22 @@ SIGTERM 또는 SIGINT가 signalfd로 수신되면 `begin_shutdown()`이 한 번�
 
 shutdown timer 생성/등록에 실패하면 자식에 SIGKILL을 즉시 보내는 fallback을 사용한다.
 
-## 10. 함수 인벤토리
+## 10. 소스 모듈 및 함수 인벤토리
 
-| 함수 | 책임 |
-|---|---|
-| `resolve_sibling_executable` | /proc/self/exe 기반 sibling 바이너리 경로 생성 |
-| `log_errno` | operation/app별 errno 로그 |
-| `add_epoll_fd`, `remove_epoll_fd` | epoll FD 등록/해제 |
-| `create_timer`, `create_monitor_timer` | timerfd 생성 및 설정 |
-| `report_child_error`, `child_fail`, `stage_name` | 자식 오류 구조체 전달 및 단계명 변환 |
-| `reset_child_signal_state` | 자식 signal disposition/mask 초기화 |
-| `redirect_one` | 지정 파일을 표준 FD로 연결 |
-| `close_unneeded_fds` | 보존 FD 외 불필요 FD 정리 |
-| `child_exec` | 자식 초기화 및 execve |
-| `read_exec_result` | CLOEXEC 오류 pipe 응답 판정 |
-| `open_pidfd` | pidfd_open |
-| `close_matches` | 프로세스 후보 pidfd/배열 자원 해제 |
-| `pidfd_alive` | poll 기반 PID 생존 확인 |
-| `find_app_processes` | 등록 바이너리와 /proc exe identity 비교 |
-| `kill_matches` | 모든 중복 인스턴스 SIGKILL |
-| `monitor_apps` | 앱별 존재/중복/recovery/backoff 판단 |
-| `reap_pidfd` | 자식 종료 상태 회수 및 pidfd 해제 |
-| `start_app_once` | fork, 오류 pipe, pidfd 확보 및 추적 등록 |
-| `start_app` | 시작 실패 시 1000ms backoff 설정 |
-| `begin_shutdown` | SIGTERM 및 종료 유예 시작 |
-| `all_apps_stopped` | 모든 추적 자식 종료 여부 |
-| `handle_child_exit` | 자식 종료 로그 및 회수 |
-| `initialize_signals` | SIGTERM/SIGINT block 및 signalfd 생성 |
-| `handle_signal_events` | signalfd 이벤트 처리 |
-| `main` | registry, epoll, timer, signal, process lifecycle 통합 |
+| 파일 | 함수 | 책임 |
+|---|---|---|
+| `src/main.c` | `resolve_sibling_executable` | /proc/self/exe 기반 sibling 경로 생성 |
+| `src/main.c` | `log_errno` | operation/app별 errno 로그 |
+| `src/main.c` | `create_monitor_timer`, `initialize_signals`, `handle_signal_events`, `main` | 100ms timer, signalfd 및 epoll 이벤트 루프 |
+| `src/child.c` | `report_child_error`, `child_fail`, `stage_name`, `read_exec_result` | 자식 오류 구조체 전달 및 CLOEXEC pipe 판정 |
+| `src/child.c` | `reset_child_signal_state`, `redirect_one`, `close_unneeded_fds`, `child_exec` | 자식 실행 전 signal/stdio/cwd/권한/FD 설정 및 execve |
+| `src/proc_scan.c` | `open_pidfd`, `pidfd_alive`, `find_app_processes` | PID 안정 추적 및 실행 파일 device/inode 탐색 |
+| `src/proc_scan.c` | `close_matches`, `kill_matches` | 후보 pidfd 자원 해제 및 중복 프로세스 SIGKILL |
+| `src/supervisor.c` | `add_epoll_fd`, `remove_epoll_fd`, `create_timer` | epoll 및 one-shot timer 관리 |
+| `src/supervisor.c` | `start_app_once`, `start_app`, `reap_pidfd`, `monitor_apps` | 자식 시작·회수·감시·재시작 |
+| `src/supervisor.c` | `begin_shutdown`, `all_apps_stopped`, `handle_child_exit` | 종료 유예 및 자식 종료 상태 전이 |
+
+모듈 간 공유 구조체와 함수 원형은 `src/launchd_internal.h`에 둔다. 구현 함수의 소유 모듈은 위 표를 기준으로 하며, main.c 단일 파일에 모든 프로세스 관리 책임을 다시 집중시키지 않는다.
 
 ## 11. 비목표 및 미구현
 
@@ -199,6 +192,7 @@ shutdown timer 생성/등록에 실패하면 자식에 SIGKILL을 즉시 보내�
 - 각 child setup stage 오류 전달과 EOF/부분 구조체 구분
 - pidfd 확보·등록 실패 시 자식 정리
 - 정상 종료 및 비정상 종료 회수
+- CTest `launchd_supervisor_lifecycle`에서 최초 시작, duplicate 전체 종료·단일 복구, SIGTERM 종료
 - 시작 실패 및 자식 종료 각각의 1000ms backoff
 - 단일 인스턴스 유지, 2개 이상 중복 전체 종료, 종료 확인 후 재실행
 - 접근 불가 PID 및 무관한 프로세스 보호
@@ -232,4 +226,4 @@ launchd의 외부 계약은 정적 앱 registry에 등록된 실행 파일을 �
 
 ## 15. 변경 규칙
 
-`src/main.c`, CMake 또는 실행 정책을 변경하면 이 SPEC을 같은 변경에서 갱신한다. 구현 상태와 목표를 분리하고, best-effort 제한을 절대 보장으로 표현하지 않는다.
+`launchd/src/`의 소스 모듈, 내부 헤더, CMake, 테스트 또는 실행 정책을 변경하면 이 SPEC을 같은 변경에서 갱신한다. 구현 상태와 목표를 분리하고, best-effort 제한을 절대 보장으로 표현하지 않는다.
