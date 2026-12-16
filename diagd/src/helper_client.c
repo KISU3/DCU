@@ -4,7 +4,7 @@ static pid_t pending_child = -1;
 
 
 
-static void reap_pending_child(void) {
+void reap_pending_child(void) {
     if (pending_child <= 0) return;
 
     int status = 0;
@@ -129,7 +129,7 @@ int load_reset_reason(void) {
 }
 
 
-static int process_client(int client_fd, const struct sockaddr_in *peer, const char *allow) {
+int process_client(int client_fd, const struct sockaddr_in *peer, const char *allow) {
     struct timeval timeout = {.tv_sec = 8};
     (void)setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO,
                      &timeout, sizeof(timeout));
