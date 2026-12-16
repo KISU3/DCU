@@ -144,6 +144,11 @@ monitor timer는 100ms 주기로 동작한다. 각 앱의 retry_ticks가 0보다
 
 기동 성공 후에는 PID/pidfd 추적을 유지한다. 단일 외부 인스턴스가 이미 존재하면 새 프로세스를 만들지 않는다.
 
+
+### 8.1 Diagd의 네트워크 의존성 준비 지연
+
+현재 정적 registry의 diagd가 시작 중 bind/listen 실패로 종료되는 경우에도 launchd는 이를 일반적인 자식 시작 실패로 처리한다. 예를 들어 부팅 시 Tailscale 주소가 아직 인터페이스에 할당되지 않아 diagd의 bind가 `EADDRNOTAVAIL`로 실패할 수 있다. launchd는 별도의 Tailscale 감지 로직을 갖지 않으며, 앱별 1000ms backoff 후 diagd를 다시 실행한다. 주소가 준비되면 다음 실행에서 listener 초기화가 성공할 수 있다. 이 정책은 무제한 재시도이며 특정 네트워크 준비 시간이나 성공 시점을 보장하지 않는다. diagd가 listener 준비 전 종료되므로 resetreason marker 소비도 listener가 준비된 이후로 지연된다.
+
 ## 9. 종료 절차
 
 SIGTERM 또는 SIGINT가 signalfd로 수신되면 `begin_shutdown()`이 한 번만 실행된다.
