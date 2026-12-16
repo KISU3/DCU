@@ -103,3 +103,13 @@ systemd (dcu.service)
 - 설치 권한은 launchd/diagd `root:root 0755`, helper `root:dcu-diagd 4750`로 기존 운영 권한 모델을 유지했다.
 - `dcu.service` 재시작 후 active/enabled, launchd → diagd 프로세스, TCP 47000 listener를 확인했다. diagd는 resetreason 0을 로드하고 authenticated listener를 시작했다.
 - 이 배포에서 실제 Ubuntu reboot는 실행하지 않았다. 재부팅 syscall의 실제 동작은 별도 승인·테스트 대상으로 남긴다.
+
+
+## 2026-12-17 실제 reboot 및 Reset Reason 검증
+
+- Windows DPAPI CurrentUser reboot BAT로 실제 운영 reboot를 요청하고, 별도 Reset Reason BAT로 재부팅 전후 값을 확인했다.
+- 재부팅 전 인증 조회는 `RESET_REASON 0`, 재부팅 후 인증 조회는 `RESET_REASON 1`이었다.
+- diagd는 운영 Tailscale bind 주소에서 TCP 47000을 listen한다. SSH LAN 주소와 diagd 서비스 bind 주소는 동일하다고 가정하지 않는다.
+- 부팅 초기에 Tailscale 주소가 아직 준비되지 않아 diagd bind가 일시 실패할 수 있다. launchd가 1초 간격으로 재시작해 주소 준비 후 listener를 복구했고, resetreason marker는 listener 준비가 완료된 뒤에 소비되어 `1`로 적재됐다.
+- marker 파일 `/opt/dcu/state/resetreason/resetreason`의 소비 후 부재, service active, listener LISTEN 및 journal의 `resetreason loaded: 1`을 확인했다.
+- reboot BAT는 요청 직후 TCP ReadLine 연결 종료 예외를 출력했지만 실제 호스트 재부팅은 uptime/boot time으로 확인됐다. BAT가 reboot로 인한 예상 연결 종료를 명확한 성공 메시지로 처리하도록 개선하는 것은 후속 작업이다.
