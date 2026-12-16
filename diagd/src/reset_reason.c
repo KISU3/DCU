@@ -2,7 +2,7 @@
 
 
 
-static int consume_reset_reason(void) {
+int consume_reset_reason(void) {
     int dirfd = open(DCU_RESET_REASON_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (dirfd < 0) { perror("resetreason directory open failed"); return 3; }
     struct stat ds;
@@ -30,8 +30,6 @@ static int consume_reset_reason(void) {
     if (unlinkat(dirfd, "resetreason", 0) < 0 || fsync(dirfd) < 0) { perror("resetreason marker consume failed"); close(dirfd); return 3; }
     close(dirfd); printf("RESET_REASON %d\n", reason); return 0;
 }
-#ifdef DCU_ENABLE_REAL_REBOOT
-
 #ifdef DCU_ENABLE_REAL_REBOOT
 int write_reset_reason(void) {
     int dirfd = open(DCU_RESET_REASON_DIR,
