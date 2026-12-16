@@ -1,4 +1,4 @@
-> **LEGACY / SUPERSEDED:** This document describes the obsolete DCU-REBOOT-V1 protocol and its earlier user-owned key/systemd-unit deployment model. It is retained only as historical reference. Do not use its protocol, commands, key handling, service unit, or sudoers instructions. The current source-of-truth is diagd/spec.md section 23, together with the current implementation in diagd/src/main.c and diagd/src/reboot_helper.c.
+> **LEGACY / SUPERSEDED:** This document describes the obsolete DCU-REBOOT-V1 protocol and its earlier user-owned key/systemd-unit deployment model. It is retained only as historical reference. Do not use its protocol, commands, key handling, service unit, or sudoers instructions. The current source-of-truth is diagd/SPEC.md, together with the current implementation in diagd/src/main.c and diagd/src/reboot_helper.c.
 
 # Authenticated remote reboot
 
