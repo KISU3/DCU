@@ -5,6 +5,7 @@ import hmac
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 
@@ -13,23 +14,38 @@ if os.geteuid() != 0:
     raise SystemExit(77)
 
 helper = Path(sys.argv[1]).resolve()
-test_root = Path(sys.argv[2]).resolve()
+test_root = Path(sys.argv[2]).absolute()
 secret_file = test_root / "diagd.key"
 replay_dir = test_root / "replay"
 reset_dir = test_root / "resetreason"
-test_root.mkdir(parents=True, exist_ok=True)
-replay_dir.mkdir(mode=0o700, exist_ok=True)
-reset_dir.mkdir(mode=0o700, exist_ok=True)
-os.chown(test_root, 0, 0)
-os.chmod(test_root, 0o700)
-os.chown(replay_dir, 0, 0)
-os.chmod(replay_dir, 0o700)
-os.chown(reset_dir, 0, 0)
-os.chmod(reset_dir, 0o700)
+def ensure_private_dir(path):
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    metadata = path.lstat()
+    if not stat.S_ISDIR(metadata.st_mode):
+        raise AssertionError(f"test path is not a real directory: {path.name}")
+    os.chown(path, 0, 0)
+    os.chmod(path, 0o700)
+
+
+ensure_private_dir(test_root)
+ensure_private_dir(replay_dir)
+ensure_private_dir(reset_dir)
 secret = bytes(range(32))
-secret_file.write_bytes(secret)
-os.chown(secret_file, 0, 0)
-os.chmod(secret_file, 0o600)
+try:
+    secret_file.unlink()
+except FileNotFoundError:
+    pass
+secret_fd = os.open(
+    secret_file,
+    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+    0o600,
+)
+try:
+    os.fchown(secret_fd, 0, 0)
+    os.fchmod(secret_fd, 0o600)
+    os.write(secret_fd, secret)
+finally:
+    os.close(secret_fd)
 
 
 def clear_replay():
