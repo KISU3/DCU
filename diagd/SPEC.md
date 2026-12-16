@@ -1,0 +1,269 @@
+# diagd SPEC
+
+> 기준: `main` 브랜치의 `diagd/src/main.c`, `diagd/src/reboot_helper.c`, `diagd/CMakeLists.txt`, `diagd/tools/`, `diagd/tests/`
+> 문서 원칙: 현재 코드 및 저장소의 배포 파일이 기준이다. 운영 호스트에서 확인한 값은 검증 이력으로 구분하며, 코드 기본값과 운영 override를 혼동하지 않는다.
+> 갱신일: 2026-12-16
+
+## 1. 목적과 책임
+
+`diagd`는 Linux에서 TCP 기반의 인증된 관리 요청을 처리하는 데몬이다. 현재 지원 명령은 시스템 재부팅 요청과 reset reason 조회다. diagd는 TCP 연결·allow-list·프레임 중계·helper 프로세스 수명 관리를 담당하고, HMAC 인증·nonce 재전송 방지·resetreason 상태 파일 접근·실제 reboot syscall은 별도 privileged helper에 위임한다.
+
+- systemd는 launchd를 시작·감독한다.
+- launchd는 정적 등록된 diagd 프로세스를 시작·감독한다.
+- diagd는 외부 클라이언트와 통신하고 helper를 실행한다.
+- `dcu-diagd-reboot-helper`는 허용된 고정 action만 수행한다.
+- Windows BAT 도구는 DPAPI(CurrentUser)로 보호한 32바이트 secret을 사용한다.
+
+diagd는 자체적으로 systemd나 launchd의 책임을 대체하지 않으며, 임의 셸 명령을 실행하는 범용 원격 관리 인터페이스를 제공하지 않는다.
+
+## 2. 저장소 구성
+
+| 경로 | 역할 |
+|---|---|
+| `src/main.c` | TCP 서버, 프로토콜 프레이밍, allow-list, helper 중계, resetreason 시작 적재 |
+| `src/reboot_helper.c` | secret 검증, HMAC-SHA-256, nonce replay 방지, resetreason 파일 관리, 선택적 reboot |
+| `CMakeLists.txt` | Linux/C11 빌드, OpenSSL Crypto 연결, helper 및 테스트 타깃 |
+| `tests/test_resetreason_helper.sh` | helper의 resetreason 파일 소비·검증 테스트 |
+| `tests/test_resetreason_startup.sh` | listener 준비 전후 resetreason 소비 순서 및 오류 fallback 테스트 |
+| `tools/diagd-register.bat` | 32바이트 secret 생성·원격 설치·Windows DPAPI 보호 |
+| `tools/diagd-reboot.bat` | 사용자 확인 후 인증된 reboot 요청 |
+| `tools/diagd-get-resetreason.bat` | 인증된 resetreason 조회 |
+| `tools/install-diagd-security.sh` | helper, secret setter, 디렉터리 및 helper 전용 sudoers 설치 |
+| `tools/dcu-diagd-set-secret` | root 권한으로 secret을 설치하는 전용 도구 |
+| `tools/.gitignore` | 로컬 secret 및 생성물의 추적 방지 |
+
+## 3. 실행 및 빌드 모델
+
+- Linux 전용 C11 프로그램이며 CMake 최소 버전은 3.16이다.
+- `diagd`와 `dcu-diagd-reboot-helper`는 동일한 runtime output directory에 생성한다.
+- OpenSSL Crypto가 필요하다.
+- 컴파일 경고 옵션은 `-Wall -Wextra -Wpedantic`이다.
+- diagd의 기본 helper 경로는 `/usr/libexec/dcu-diagd-reboot-helper`이며 CMake의 `DIAGD_HELPER_PATH`로 변경한다.
+- CMake cache 설정은 `DIAGD_OUTPUT_DIRECTORY`, `DIAGD_HELPER_PATH`, `DIAGD_SECRET_FILE`, `DIAGD_REPLAY_DIR`, `DIAGD_RESET_REASON_DIR`이다.
+- `DIAGD_ENABLE_REAL_REBOOT`은 diagd 타깃에 compile definition을 설정하지만, 현재 reboot syscall의 실질적인 컴파일 제어는 helper 타깃의 `DIAGD_HELPER_ENABLE_REAL_REBOOT` 및 `DCU_ENABLE_REAL_REBOOT`이다. 배포 시 helper 옵션을 반드시 확인한다.
+- CMake 소스 기본값은 helper의 실제 reboot 비활성(OFF), 반면 저장소의 `topic/opt-dcu-runtime.md`에 기록된 2026-12-16 운영 빌드는 실제 reboot 지원 ON이었다. 빌드 디렉터리의 cache와 운영 바이너리를 확인하지 않고 기본값만으로 운영 상태를 단정하지 않는다.
+- CTest는 `diagd_resetreason_helper` 및 `diagd_resetreason_startup` 두 테스트를 등록한다. 둘 다 root가 아니면 exit 77로 skip될 수 있다. startup 테스트는 helper 테스트 뒤 실행되며 resource lock을 공유한다.
+
+일반 빌드 예:
+
+```sh
+cmake -S diagd -B build/diagd
+cmake --build build/diagd --parallel
+ctest --test-dir build/diagd --output-on-failure
+```
+
+운영 경로 및 compile definitions는 실제 배포 설정에 맞춰 명시한다. 운영 reboot 동작 테스트는 별도 명시적 승인 없이는 수행하지 않는다.
+
+## 4. diagd 프로세스 초기화와 종료
+
+### 4.1 환경 설정
+
+`main()`은 다음 환경 변수를 읽는다.
+
+- `DIAGD_BIND_ADDRESS`: bind IPv4 주소. 미설정/빈 값이면 `0.0.0.0`.
+- `DIAGD_ALLOWED_CLIENT`: 허용할 단일 IPv4 주소. 미설정/빈 값이면 `127.0.0.1`로 제한하고 경고를 기록한다.
+- `DIAGD_PORT`: TCP 포트. 미설정이면 47000.
+
+주소는 IPv4 `inet_pton`으로 검증한다. 포트는 숫자 문자열만 허용하며 1~65535 범위 외 값, 공백, 후행 문자는 거부한다. 잘못된 설정이면 listener 생성 전에 종료한다.
+
+### 4.2 listener
+
+- `socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0)`로 IPv4 TCP socket을 생성한다.
+- `SO_REUSEADDR` 설정 후 지정 주소/포트에 bind하고 backlog 8로 listen한다.
+- `SIGTERM` 및 `SIGINT`는 handler에서 종료 플래그를 설정한다. SIGPIPE는 무시한다.
+- accept 루프는 select를 사용하고 최대 500ms 간격으로 종료 상태를 확인한다.
+- 수락한 연결은 순차적으로 처리한 뒤 닫는다. 현재 구현은 다중 worker/thread 기반 병렬 요청 처리를 하지 않는다.
+
+### 4.3 연결 및 I/O 제한
+
+- line buffer 최대 크기는 512바이트다.
+- socket 및 helper pipe의 line read는 monotonic deadline 기반 poll을 사용하며 기본 timeout은 8000ms다.
+- socket send timeout도 8초로 설정한다.
+- CR 등 제어문자와 ASCII printable 범위를 벗어난 문자는 거부한다.
+- send/write는 EINTR 및 부분 쓰기를 처리한다.
+- helper 자식 종료 대기는 1000ms 제한이며, timeout 시 SIGKILL 및 bounded reap을 시도한다. 아직 종료되지 않은 자식은 pending 상태로 보관하고 다음 요청을 UNAVAILABLE로 거부한다.
+
+## 5. 네트워크 프로토콜: DCU1
+
+모든 프레임은 ASCII 한 줄이며 LF로 끝난다. 프로토콜은 HMAC 인증을 제공하지만 전송 내용을 암호화하지 않는다. 신뢰된 LAN/VPN에서만 사용하고 공용 인터넷에 직접 노출하지 않는다.
+
+### 5.1 최초 인사말
+
+일반 reboot 요청:
+
+```text
+DCU1 HELLO
+```
+
+resetreason 조회:
+
+```text
+DCU1 HELLO GET_RESET_REASON
+```
+
+다른 문자열은 INVALID로 거부한다. 허용 여부를 검사하기 전에 peer IPv4 주소가 `DIAGD_ALLOWED_CLIENT`와 정확히 일치해야 한다. 불일치 시 REJECTED를 반환한다.
+
+### 5.2 challenge 및 인증
+
+diagd는 action에 맞는 helper를 fork/exec하고 helper의 stdout challenge를 클라이언트로 중계한다.
+
+```text
+DCU1 CHALLENGE <issued_unix_seconds> <nonce_hex>
+```
+
+- nonce는 helper가 `getrandom()`으로 생성하는 32바이트 난수이며 64자리 소문자 hex다.
+- 발급 시각은 Unix epoch 초 단위다.
+- 고정 client ID는 `windows-admin`이다.
+- 클라이언트는 다음 payload의 HMAC-SHA-256을 계산한다.
+
+```text
+DCU1
+windows-admin
+<issued_unix_seconds>
+<nonce_hex>
+<action>
+```
+
+마지막 줄바꿈 LF도 HMAC 입력에 포함한다. action은 reboot 또는 get_reset_reason이다.
+
+클라이언트 응답:
+
+```text
+DCU1 AUTH windows-admin <64-lowercase-hex-mac>
+```
+
+helper는 secret 파일, client ID, MAC 형식, HMAC 값, timestamp(발급 후 30초 이내), nonce 중복 여부를 확인한다. MAC 비교는 `CRYPTO_memcmp`를 사용한다. 인증 후 secret, nonce, MAC buffer 및 payload를 cleanse한다.
+
+### 5.3 결과 프레임
+
+| 상황 | helper/diagd 응답 |
+|---|---|
+| helper 인증 실패 또는 프로토콜 오류 | `AUTH-FAILED` |
+| helper 실행/pipe 생성 불가 또는 이전 helper 종료 대기 | `UNAVAILABLE` |
+| 잘못된 HELLO | `INVALID` |
+| allow-list 불일치 | `REJECTED` |
+| 인증된 dry-run reboot | `DRY-RUN` |
+| 실제 reboot 요청 직전 | `REBOOTING` |
+| reboot marker 기록 또는 syscall 실패 | `REBOOT-FAILED` |
+| 인증된 resetreason 조회 | `RESET_REASON 0` 또는 `RESET_REASON 1` |
+
+diagd는 reboot action에서 helper의 정상 종료와 DRY-RUN/REBOOTING 응답을 확인한다. 조회 action에서는 helper AUTH-OK를 확인한 뒤 시작 시 메모리에 적재한 resetreason 값을 반환한다. 인증 실패나 helper 오류는 성공 응답으로 바꾸지 않는다.
+
+## 6. privileged helper
+
+### 6.1 허용 action
+
+helper는 인자 하나만 받으며 다음 action 외에는 AUTH-FAILED와 종료 코드 2를 반환한다.
+
+- `reboot`: challenge-response 인증 후 dry-run 또는 실제 reboot
+- `get_reset_reason`: challenge-response 인증 후 AUTH-OK
+- `consume_reset_reason`: 내부 시작 초기화용 one-shot marker 소비. 이 action은 네트워크 인증 action이 아니다.
+
+helper는 shell을 실행하지 않는다. diagd는 helper 경로를 절대 경로로 실행하고 action을 고정 문자열로 전달한다.
+
+### 6.2 secret 검증
+
+- secret은 32 raw bytes다.
+- `O_NOFOLLOW | O_CLOEXEC`로 열고 regular file, root 소유, group/other 권한 없음, 정확히 32바이트인지 확인한다.
+- 기본 소스 경로는 `/etc/dcu/diagd.key`; CMake compile definition으로 배포 경로를 바꿀 수 있다.
+- Windows 등록 도구는 별도 로컬 DPAPI CurrentUser 보호 파일을 사용한다. 평문 secret은 저장소에 커밋하지 않는다.
+
+### 6.3 replay 방지
+
+- replay 상태 기본 디렉터리는 `/var/lib/dcu-diagd`, 파일은 `nonces`, lock 파일은 `nonces.lock`이다.
+- 고정 lock을 사용해 동시 기록을 직렬화한다.
+- 기존 레코드를 검증·정리하고 새 nonce를 기록하며, 임시 파일 작성 후 rename/fsync 방식으로 갱신한다.
+- TTL은 30초이며 replay 파일 최대 크기는 1MiB다.
+- 디렉터리·파일 소유권, mode, symlink 및 파일 종류를 검증한다. 안전하지 않은 상태는 fail-closed 한다.
+
+### 6.4 실제 reboot 및 marker
+
+helper가 `DCU_ENABLE_REAL_REBOOT` 없이 빌드되면 인증 성공 후 DRY-RUN을 반환하고 재부팅하지 않는다.
+
+활성 빌드에서는 reboot 전에 resetreason marker를 안전한 임시 파일로 작성하고 fsync/rename 및 디렉터리 fsync를 수행한다. marker 기록에 실패하면 reboot를 취소한다. 이후 REBOOTING 응답을 flush하고 sync 후 `reboot(RB_AUTOBOOT)`을 호출한다. syscall 실패 시 REBOOT-FAILED를 반환한다.
+
+## 7. resetreason one-shot 상태
+
+### 7.1 시작 시 적재
+
+listener가 bind/listen에 성공한 다음 `load_reset_reason()`이 helper의 `consume_reset_reason` action을 실행한다. listener 준비 전에 marker를 소비하지 않는 이유는 네트워크 초기화 실패로 diagd가 재시작될 때 one-shot marker가 사라지는 것을 방지하기 위해서다.
+
+- helper 출력은 `RESET_REASON 1` 또는 `RESET_REASON 0`이어야 한다.
+- 성공하면 값을 전역 메모리 `reset_reason`에 저장하고 `reset_reason_valid`를 true로 설정한다.
+- helper 실행, pipe, timeout, 종료 코드 또는 출력 검증 실패 시 메모리 기본값 0을 유지하고 unavailable 경고를 기록한다. 데몬은 listener를 유지한다.
+- 현재 구현은 시작 시점의 값을 메모리에 보관한다. 이후 조회 요청은 파일을 다시 읽지 않고 해당 값을 반환한다.
+
+### 7.2 소비 규칙
+
+helper는 `DCU_RESET_REASON_DIR/resetreason`을 dirfd/openat 및 O_NOFOLLOW로 접근한다. 디렉터리와 파일의 소유권·권한·형식, marker 내용 0 또는 1을 검사한다. 유효한 marker는 소비 후 삭제하며, marker가 없으면 RESET_REASON 0을 반환한다. 손상되거나 안전하지 않은 marker는 임의로 유효 처리하지 않는다.
+
+### 7.3 저장 위치 주의
+
+CMake 소스 기본값은 `/var/lib/dcu-resetreason`이지만 운영 통합 런타임은 compile definition으로 `/opt/dcu/state/resetreason`을 사용하도록 구성된 이력이 있다. 저장소의 소스 기본값, CMake cache, 실제 운영 바이너리 compile definition을 각각 확인한다.
+
+## 8. Windows 관리 도구
+
+- `diagd-register.bat`: 관리자 승인이 필요한 1회 등록 흐름. 32바이트 random key를 생성하고 임시 파일을 SCP로 업로드, 원격 전용 setter를 통해 설치한 다음 DPAPI CurrentUser로 보호해 `%LOCALAPPDATA%\DCU\diagd.key.dpapi`에 저장한다. 임시 평문 파일과 메모리 key buffer를 정리한다.
+- `diagd-reboot.bat`: 대상 host/port를 입력받고 REBOOT 문자열을 입력해야 진행한다. DPAPI secret을 복호화하고 HMAC challenge-response를 수행한다. DRY-RUN과 REBOOTING을 구분한다.
+- `diagd-get-resetreason.bat`: 동일 인증을 사용하되 HELLO action을 GET_RESET_REASON으로 지정하고 RESET_REASON 0/1 응답만 성공으로 인정한다.
+- BAT는 inline PowerShell을 사용하며 별도 PS1 sidecar를 두지 않는다.
+- secret 원문, DPAPI blob, 실제 host/account 값은 공개 로그나 문서에 포함하지 않는다.
+
+## 9. 테스트와 검증
+
+### 자동 테스트
+
+- `diagd_resetreason_helper`: marker 없음, 1 소비, 이후 기본 0, 0 소비, 잘못된 값, symlink 거부, group-writable directory 거부 등을 검증한다. root 권한이 없으면 skip(77)한다.
+- `diagd_resetreason_startup`: listener bind 실패 시 marker를 소비하지 않는지, listener 성공 뒤 소비되는지, helper 오류 시 기본 0으로 계속 서비스하는지 검증한다. root 권한이 없으면 skip(77)한다.
+- diagd 실행 파일의 `--self-test`: HELLO 허용/거부, port parser 경계 및 잘못된 문자열을 검증한다.
+
+### 운영 검증과 안전 경계
+
+운영 이력은 `topic/opt-dcu-runtime.md` 및 날짜별 `logs/`를 참조한다. 저장소 문서만으로 현재 호스트의 서비스 상태를 추정하지 않는다. 실제 reboot, 서비스 중단, secret 교체 및 운영 상태 삭제는 명시적 승인 후 수행한다. DRY-RUN 빌드 테스트와 실제 reboot 검증을 구분한다.
+
+## 10. 현재 구현의 제한 및 불일치 점검
+
+- IPv4 단일 주소 allow-list만 지원한다. IPv6 listener/allow-list, TLS 암호화, 복수 client identity, 다중 helper worker는 구현되어 있지 않다.
+- HMAC은 인증과 무결성만 제공하며 통신 암호화를 제공하지 않는다.
+- 연결 처리는 순차적이며 helper의 I/O 및 종료 대기에 제한 시간을 둔다.
+- 조회 응답은 diagd 시작 시 적재한 값이므로 실행 중 외부에서 marker를 변경해도 즉시 반영되지 않는다.
+- CMake 기본 경로와 `/opt/dcu` 운영 경로는 다를 수 있다. 운영 설정을 문서 기본값으로 일반화하지 않는다.
+- 저장소에 있는 legacy 보안 설치 스크립트의 sudoers 기반 배포 방식과 현재 `/opt/dcu` 운영 통합 방식은 별개다. 실제 설치된 helper 경로·권한·unit을 확인한 뒤 한 가지 모델만 운영 기준으로 취급한다.
+- `systemd/dcu-launchd.service` 및 `systemd/dcu.service`가 함께 저장소에 존재한다. 현재 운영 단일 서비스가 dcu.service라는 기록과 저장소 내 legacy unit 존재 사실을 구분한다.
+
+## 11. 소스 함수 인벤토리
+
+### `src/main.c`
+
+| 함수 | 책임 |
+|---|---|
+| `on_signal` | 종료 플래그 설정 |
+| `send_all`, `write_all` | 부분 전송/쓰기 및 EINTR 처리 |
+| `remaining_ms` | monotonic deadline 잔여 시간 계산 |
+| `read_line_timeout` | socket/pipe에서 제한 시간 내 printable ASCII line 읽기 |
+| `allowed_peer` | peer IPv4와 allow-list 비교 |
+| `valid_hello` | 허용된 HELLO 두 종류 판정 |
+| `parse_port` | 숫자 및 1~65535 포트 검증 |
+| `reap_pending_child` | 이전 helper 자식 비차단 회수 |
+| `terminate_child_bounded` | SIGKILL 후 제한 시간 내 자식 회수 |
+| `wait_child_bounded` | 자식 종료 제한 대기 및 timeout 정리 |
+| `load_reset_reason` | listener 준비 후 helper에서 one-shot 값 소비·메모리 적재 |
+| `process_client` | allow-list, HELLO, helper 실행, challenge/auth 중계, 결과 응답 |
+| `main` | 설정 검증, socket/listener, resetreason 적재, accept loop, 종료 정리 |
+
+### `src/reboot_helper.c`
+
+| 함수 | 책임 |
+|---|---|
+| `load_secret` | root 전용 32바이트 secret 안전 로드 |
+| `to_hex`, `hex_nibble`, `from_hex_32` | hex 인코딩/검증 |
+| `write_all` | 완전한 파일 쓰기 |
+| `parse_replay_record` | replay 레코드 형식 검증 |
+| `record_nonce` | lock 및 원자적 파일 갱신을 이용한 replay 방지 |
+| `consume_reset_reason` | 안전한 marker 읽기·검증·소비 |
+| `write_reset_reason` | reboot 전에 marker 원자적 기록 |
+| `main` | action 검증, challenge 생성, HMAC/TTL/replay 검증, 조회 또는 reboot 처리 |
+
+## 12. 변경 규칙
+
+diagd 소스, CMake, Windows 도구, 테스트 또는 배포 방식이 바뀌면 이 문서를 같은 변경에서 갱신한다. 실제 코드에 없는 기능을 명세의 현재 구현으로 기록하지 않는다. 검증 결과는 명령·환경·성공/실패·skip 여부를 구분하고, 수행하지 않은 실제 reboot를 성공으로 표현하지 않는다.
