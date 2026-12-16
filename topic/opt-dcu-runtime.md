@@ -113,3 +113,12 @@ systemd (dcu.service)
 - 부팅 초기에 Tailscale 주소가 아직 준비되지 않아 diagd bind가 일시 실패할 수 있다. launchd가 1초 간격으로 재시작해 주소 준비 후 listener를 복구했고, resetreason marker는 listener 준비가 완료된 뒤에 소비되어 `1`로 적재됐다.
 - marker 파일 `/opt/dcu/state/resetreason/resetreason`의 소비 후 부재, service active, listener LISTEN 및 journal의 `resetreason loaded: 1`을 확인했다.
 - reboot BAT는 요청 직후 TCP ReadLine 연결 종료 예외를 출력했지만 실제 호스트 재부팅은 uptime/boot time으로 확인됐다. BAT가 reboot로 인한 예상 연결 종료를 명확한 성공 메시지로 처리하도록 개선하는 것은 후속 작업이다.
+
+
+## 2026-12-17 reboot 응답 종료 및 네트워크 준비 지연의 운영 관찰
+
+- 실제 reboot 검증에서 Windows 클라이언트는 인증 요청을 전송한 뒤 응답 `ReadLine` 단계에서 연결 종료 예외를 받았다. Ubuntu는 실제 재부팅됐고, 재기동 후 인증 조회에서 `RESET_REASON 1`을 확인했다.
+- helper는 reboot marker를 기록하고 `REBOOTING`을 flush한 뒤 reboot syscall을 수행한다. 시스템 종료가 TCP 응답 수신과 경합하면 클라이언트는 EOF/socket 예외를 볼 수 있다. 연결 종료만으로 reboot 성공을 확정하지 않고, 재접속 및 Reset Reason 조회로 완료 여부를 검증한다.
+- 부팅 직후 Tailscale bind 주소가 준비되지 않아 diagd bind가 일시 실패했다. diagd는 시작 실패로 종료되고 launchd가 앱별 1000ms backoff로 재실행하는 기존 정책을 통해 주소 준비 후 listener가 복구됐다.
+- diagd는 Tailscale 준비 상태를 직접 감지하지 않으며 launchd 재시도는 횟수 제한 없는 일반 자식 시작 복구다. listener 준비 전 resetreason marker를 소비하지 않는 현재 순서는 유지한다.
+- 이 기록은 운영에서 관찰된 동작이다. Windows BAT의 사용자 안내 개선은 후속 항목이며, 이번 문서 변경에서는 BAT 코드나 운영 서비스를 변경하지 않았다.
