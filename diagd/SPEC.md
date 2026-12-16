@@ -294,7 +294,7 @@ helper는 `reboot`, `get_reset_reason`, `consume_reset_reason`의 고정 action�
 
 diagd 소스, CMake, Windows 도구, 테스트 또는 배포 방식이 바뀌면 이 문서를 같은 변경에서 갱신한다. 실제 코드에 없는 기능을 명세의 현재 구현으로 기록하지 않는다. 검증 결과는 명령·환경·성공/실패·skip 여부를 구분하고, 수행하지 않은 실제 reboot를 성공으로 표현하지 않는다.
 
-## 12. HMAC 인증 및 replay 통합 테스트
+## 14. HMAC 인증 및 replay 통합 테스트
 
 - CTest의 `diagd_auth_replay_integration`은 별도 테스트 전용 helper 실행 파일을 사용한다. 운영 helper의 secret/replay/resetreason 경로를 공유하지 않는다.
 - 테스트 helper는 테스트 빌드 디렉터리 아래의 secret 파일과 replay 디렉터리를 compile definition으로 고정한다. 테스트 secret은 스크립트가 임의의 고정 32바이트 값으로 생성하며 root 소유·0600 권한을 적용한다.
