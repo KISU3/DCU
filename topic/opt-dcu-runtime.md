@@ -130,3 +130,13 @@ systemd (dcu.service)
 - 요청 전송 후 기본 90초(허용 범위 60~120초)를 대기한 뒤 새 TCP 연결과 새 인증 세션으로 `GET_RESET_REASON`을 수행한다.
 - `RESET_REASON 1`만 reboot 완료 검증으로 인정한다. `RESET_REASON 0`이나 조회 실패는 미확정으로 취급한다. 재부팅 요청을 자동 반복하지 않는다.
 - 90초는 기본 대기값이며 부팅 및 네트워크 준비가 더 오래 걸릴 수 있으므로 조회 실패 시 추가 대기 후 조회할 수 있다. 현재 BAT는 90초 후 15초 간격으로 최대 9회 조회하고, 끝내 `RESET_REASON 1`을 확인하지 못하면 미확정으로 종료한다.
+
+
+## 2026-12-17 Windows BAT reboot 후속 조회 종단 간 검증
+
+- 사용자의 명시적 요청에 따라 Windows Desktop의 최신 `diagd-reboot-authenticated.bat`를 실제 실행했다. 운영 diagd listener 주소와 TCP 47000을 지정하고 `REBOOT`를 입력해 인증 reboot 요청을 전송했다.
+- BAT는 요청 후 기존 TCP 연결을 닫고 90초 대기한 뒤 새 TCP 연결과 새 HMAC challenge-response 세션으로 Reset Reason을 조회했다.
+- Ubuntu SSH 읽기 전용 확인에서 부팅 시각이 작업 전 `07:54:25`에서 재부팅 후 `10:41:44`로 변경된 것을 확인했다. `dcu.service=active`, TCP 47000 listener 복구도 확인했다.
+- Windows BAT 최종 출력은 `Ubuntu RESET_REASON 1`, `Reboot verified successfully.`였으며 종료 코드 0으로 완료됐다.
+- Ubuntu journal에서 `resetreason loaded: 1` 및 authenticated listener 시작을 확인했고, one-shot marker 파일은 소비 후 부재했다.
+- 실제 reboot 요청은 한 번만 전송됐으며 BAT의 90초 대기·새 연결·재인증·Reset Reason 검증 경로가 운영 환경에서 종단 간 성공했다. 운영 바이너리나 서비스 설정을 별도로 변경하지 않았다.
