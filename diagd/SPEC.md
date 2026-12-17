@@ -331,3 +331,19 @@ diagd 소스, CMake, Windows 도구, 테스트 또는 배포 방식이 바뀌면
   - `reboot` action은 테스트 helper의 real-reboot 비활성 빌드에서 `DRY-RUN`을 반환한다. 실제 reboot syscall은 테스트에서 활성화하지 않는다.
 - 통합 테스트는 root 권한이 필요하므로 root가 아니면 CTest skip code 77로 처리한다.
 - 이 테스트는 helper 내부 인증·nonce 검증과 action dispatch를 검증한다. TCP listener, IPv4 allow-list 및 Windows BAT 전체를 포함한 종단 간 네트워크 테스트는 별도 범위다.
+
+
+### 수동 TC: 일반 OS 재부팅과 diagd 요청 재부팅의 Reset Reason 구분
+
+| 항목 | 내용 |
+|---|---|
+| 목적 | 일반 Ubuntu 재부팅과 diagd 인증 reboot 경로가 서로 다른 Reset Reason을 남기는지 확인한다. |
+| 사전 조건 | 운영 diagd 서비스가 정상 실행 중이고 인증된 Reset Reason 조회 경로가 준비되어 있어야 한다. |
+| TC-RESET-01 절차 | diagd reboot 프로토콜/BAT를 사용하지 않고 승인된 관리 경로로 일반 OS 재부팅을 수행한다. 호스트 재기동 및 서비스 준비를 기다린 뒤 새 인증 세션으로 `GET_RESET_REASON`을 조회한다. |
+| TC-RESET-01 기대 결과 | `RESET_REASON 0`이며, 부팅 journal에 `resetreason loaded: 0`이 기록된다. 이는 일반 OS 재부팅에 diagd reboot marker가 없기 때문이다. |
+| TC-RESET-02 절차 | 별도 승인 후 diagd 인증 reboot 요청을 1회 수행하고, 재기동 후 새 연결·새 인증 세션으로 Reset Reason을 조회한다. |
+| TC-RESET-02 기대 결과 | `RESET_REASON 1`이며, 부팅 journal에 `resetreason loaded: 1`이 기록된다. reboot 요청을 자동 재전송하지 않는다. |
+| 공통 확인 | `dcu.service`가 active이고 인증 listener가 준비된 뒤 조회한다. 조회 응답과 현재 부팅 journal을 함께 확인한다. |
+| 안전 경계 | 실제 재부팅을 수반하므로 자동 CTest에 포함하지 않는다. 운영 환경에서는 사용자 명시 승인 후 수동 수행하며, DRY-RUN/단위 테스트 결과와 실제 reboot 검증을 혼동하지 않는다. |
+
+**실측 기준 결과(2026-12-17):** 일반 `systemctl reboot` 후 `RESET_REASON 0`, diagd 인증 reboot 후 `RESET_REASON 1`을 각각 확인했다. 두 경로는 별도 수동 TC로 유지한다.
