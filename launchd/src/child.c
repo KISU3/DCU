@@ -1,18 +1,18 @@
 #include "launchd_internal.h"
 extern char **environ;
 
-
-
-static void report_child_error(int fd, enum child_setup_stage stage, int error_number) {
+static void report_child_error(int fd, enum child_setup_stage stage,
+                               int error_number) {
     const struct child_error error = {
         .stage = (int)stage,
         .error_number = error_number
     };
     const char *bytes = (const char *)&error;
     size_t remaining = sizeof(error);
+    ssize_t written;
 
     while (remaining > 0U) {
-        ssize_t written = write(fd, bytes, remaining);
+        written = write(fd, bytes, remaining);
         if (written > 0) {
             bytes += written;
             remaining -= (size_t)written;
@@ -24,99 +24,108 @@ static void report_child_error(int fd, enum child_setup_stage stage, int error_n
     }
 }
 
-
-
 static void child_fail(int error_fd, enum child_setup_stage stage) {
     int saved_errno = errno;
+
     report_child_error(error_fd, stage, saved_errno);
     _exit(127);
 }
 
-
-
 static int reset_child_signal_state(void) {
     sigset_t empty_set;
-    if (sigemptyset(&empty_set) < 0 ||
-        sigprocmask(SIG_SETMASK, &empty_set, NULL) < 0) {
-        return -1;
-    }
-
     const int signals[] = {
         SIGTERM, SIGINT, SIGQUIT, SIGHUP, SIGPIPE, SIGCHLD
     };
     struct sigaction action = {0};
+    size_t index;
+    int result = -1;
+
+    if (sigemptyset(&empty_set) < 0 ||
+        sigprocmask(SIG_SETMASK, &empty_set, NULL) < 0) {
+        goto out;
+    }
+
     action.sa_handler = SIG_DFL;
     sigemptyset(&action.sa_mask);
-
-    for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); ++i) {
-        if (sigaction(signals[i], &action, NULL) < 0) {
-            return -1;
+    for (index = 0; index < sizeof(signals) / sizeof(signals[0]); ++index) {
+        if (sigaction(signals[index], &action, NULL) < 0) {
+            goto out;
         }
     }
+    result = 0;
 
-    return 0;
+out:
+    return result;
 }
 
-
-
 static int redirect_one(const char *path, int target_fd, int flags) {
+    int fd = -1;
+    int saved_errno = 0;
+    int result = 0;
+
     if (path == NULL) {
-        return 0;
+        goto out;
     }
 
-    int fd = open(path, flags | O_CLOEXEC, 0644);
+    fd = open(path, flags | O_CLOEXEC, 0644);
     if (fd < 0) {
-        return -1;
+        result = -1;
+        goto out;
     }
 
     if (fd != target_fd) {
         if (dup2(fd, target_fd) < 0) {
-            int saved_errno = errno;
+            saved_errno = errno;
             close(fd);
             errno = saved_errno;
-            return -1;
+            result = -1;
+            goto out;
         }
         close(fd);
     }
 
-    return 0;
+out:
+    return result;
 }
-
-
 
 static int close_unneeded_fds(int preserved_fd) {
 #ifdef SYS_close_range
-    bool first_ok = syscall(SYS_close_range, 3U,
-                            (unsigned int)preserved_fd - 1U, 0U) == 0;
+    bool first_ok = false;
+#endif
+    struct rlimit limit;
+    unsigned long max_fd = 65536UL;
+    unsigned long fd;
+
+#ifdef SYS_close_range
+    first_ok = syscall(SYS_close_range, 3U,
+                       (unsigned int)preserved_fd - 1U, 0U) == 0;
     if (preserved_fd == 3) {
         first_ok = true;
     }
     if (first_ok &&
         syscall(SYS_close_range, (unsigned int)preserved_fd + 1U,
                 UINT32_MAX, 0U) == 0) {
-        return 0;
+        goto out;
     }
     if (errno != ENOSYS && errno != EINVAL && errno != EBADF) {
         /* Fall through to the portable descriptor loop. */
     }
 #endif
 
-    struct rlimit limit;
-    unsigned long max_fd = 65536UL;
-    if (getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY) {
+    if (getrlimit(RLIMIT_NOFILE, &limit) == 0 &&
+        limit.rlim_cur != RLIM_INFINITY) {
         max_fd = (unsigned long)limit.rlim_cur;
     }
 
-    for (unsigned long fd = 3UL; fd < max_fd; ++fd) {
+    for (fd = 3UL; fd < max_fd; ++fd) {
         if ((int)fd != preserved_fd) {
             close((int)fd);
         }
     }
 
+out:
     return 0;
 }
-
-
 
 void child_exec(const struct app_config *config, int error_fd) {
     if (reset_child_signal_state() < 0) {
@@ -153,40 +162,60 @@ void child_exec(const struct app_config *config, int error_fd) {
     child_fail(error_fd, CHILD_STAGE_EXEC);
 }
 
-
-
 const char *stage_name(int stage) {
+    const char *result = "unknown child setup stage";
+
     switch (stage) {
-    case CHILD_STAGE_SIGNAL_STATE: return "signal state";
-    case CHILD_STAGE_STDIO: return "standard I/O setup";
-    case CHILD_STAGE_WORKING_DIRECTORY: return "working directory";
-    case CHILD_STAGE_GROUP: return "group privileges";
-    case CHILD_STAGE_USER: return "user privileges";
-    case CHILD_STAGE_FILE_DESCRIPTORS: return "file descriptor cleanup";
-    case CHILD_STAGE_EXEC: return "execve";
-    default: return "unknown child setup stage";
+    case CHILD_STAGE_SIGNAL_STATE:
+        result = "signal state";
+        break;
+    case CHILD_STAGE_STDIO:
+        result = "standard I/O setup";
+        break;
+    case CHILD_STAGE_WORKING_DIRECTORY:
+        result = "working directory";
+        break;
+    case CHILD_STAGE_GROUP:
+        result = "group privileges";
+        break;
+    case CHILD_STAGE_USER:
+        result = "user privileges";
+        break;
+    case CHILD_STAGE_FILE_DESCRIPTORS:
+        result = "file descriptor cleanup";
+        break;
+    case CHILD_STAGE_EXEC:
+        result = "execve";
+        break;
+    default:
+        break;
     }
+
+    return result;
 }
-
-
 
 int read_exec_result(int fd, struct child_error *child_error) {
     size_t received = 0U;
     char *destination = (char *)child_error;
+    ssize_t count;
+    int result = 1;
 
     while (received < sizeof(*child_error)) {
-        ssize_t count = read(fd, destination + received,
-                             sizeof(*child_error) - received);
+        count = read(fd, destination + received,
+                     sizeof(*child_error) - received);
         if (count > 0) {
             received += (size_t)count;
         } else if (count == 0) {
-            return received == 0U ? 0 : -2;
+            result = received == 0U ? 0 : -2;
+            goto out;
         } else if (errno == EINTR) {
             continue;
         } else {
-            return -1;
+            result = -1;
+            goto out;
         }
     }
 
-    return 1;
+out:
+    return result;
 }
