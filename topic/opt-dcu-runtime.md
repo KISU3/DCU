@@ -158,3 +158,12 @@ systemd (dcu.service)
 - BAT 출력은 `Ubuntu RESET_REASON 1`, `Reboot verified successfully.`였고 프로세스 종료 코드는 0, 전체 실행 시간은 약 133초였다.
 - 별도 DeskMCP SSH 검증에서 Ubuntu boot time이 `2026-12-17 11:56:16`, `dcu.service=active`, TCP 47000 LISTEN, 현재 부팅 journal의 `resetreason loaded: 1`, resetreason one-shot marker 부재를 확인했다. SSH 명령 종료 코드 0.
 - 결론: 실제 운영 reboot, BAT 후속 재접속/재인증, Reset Reason 1 확인 및 marker 소비까지 성공했다. 이 검증에서는 서버 바이너리·설정·서비스 파일을 변경하지 않았다.
+
+
+## 2026-12-17 Windows BAT 재실행: 실제 reboot 및 Reset Reason 확인
+
+- 사용자의 요청에 따라 Windows Desktop 운영 BAT를 다시 실행하고 운영 대상에 `REBOOT`를 명시해 reboot 요청을 1회 전송했다.
+- 요청 직후 TCP 연결이 종료되어 BAT는 결과 미확정으로 처리하고 90초 대기한 뒤 새 TCP 연결·새 HMAC 인증 세션으로 Reset Reason을 조회했다.
+- BAT 결과: `Ubuntu RESET_REASON 1`, `Reboot verified successfully.`; 종료 코드 0, 실행 시간 약 102초.
+- 독립 SSH 확인에서 부팅 시각 `2026-12-17 13:03:21`, `dcu.service=active`, 운영 TCP 47000 LISTEN, journal의 `diagd: resetreason loaded: 1` 및 authenticated listener 시작을 확인했다. one-shot resetreason marker는 부재했다.
+- 실제 운영 reboot와 Reset Reason 1 검증을 성공으로 판정한다. 운영 바이너리·설정·systemd unit은 변경하지 않았다.
