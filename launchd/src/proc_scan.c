@@ -48,10 +48,12 @@ int find_app_processes(const struct app_config *config,
     int result = -1;
 
     if (stat(config->path, &target) < 0) {
+        saved_errno = errno;
         goto out;
     }
     directory = opendir("/proc");
     if (directory == NULL) {
+        saved_errno = errno;
         goto out;
     }
 
