@@ -238,6 +238,15 @@ CMake 소스 기본값은 `/var/lib/dcu-resetreason`이지만 운영 통합 런�
 - BAT는 inline PowerShell을 사용하며 별도 PS1 sidecar를 두지 않는다.
 - secret 원문, DPAPI blob, 실제 host/account 값은 공개 로그나 문서에 포함하지 않는다.
 
+
+### Reboot 요청 후 후속 조회 시점
+
+- Windows 관리 클라이언트는 reboot 요청을 한 번만 전송한다. `REBOOTING` 응답을 받았거나 요청 전송 후 EOF/socket 예외로 연결이 종료되면, 기존 TCP 연결에서 후속 명령을 보내지 않는다.
+- reboot 요청 전송 이후 기본 90초(운영 허용 범위 60~120초)를 대기한 다음 새 TCP 연결을 만들고 인증을 다시 수행한다. 이후 `DCU1 HELLO GET_RESET_REASON`으로 Reset Reason 조회를 전송한다.
+- 후속 조회는 reboot 요청과 별도 연결·별도 인증 세션이어야 한다. 연결 종료 직후 즉시 재접속하거나 동일 연결에서 명령을 이어 보내지 않는다.
+- `RESET_REASON 1`을 받으면 reboot 완료를 검증한다. `RESET_REASON 0` 또는 재접속·인증·조회 실패는 reboot 성공으로 판정하지 않고 미확정으로 보고한다. reboot 요청 자체를 자동 재전송하지 않는다.
+- 90초 대기는 클라이언트 기본 운용 정책이다. 호스트 부팅·네트워크 준비 시간이 더 길 수 있으므로 후속 조회 실패만으로 실제 reboot 실패를 단정하지 않는다. 필요하면 추가 대기 후 조회를 재시도하되 reboot 요청은 반복하지 않는다.
+
 ## 9. 테스트와 검증
 
 ### 자동 테스트
