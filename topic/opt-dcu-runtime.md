@@ -122,3 +122,11 @@ systemd (dcu.service)
 - 부팅 직후 Tailscale bind 주소가 준비되지 않아 diagd bind가 일시 실패했다. diagd는 시작 실패로 종료되고 launchd가 앱별 1000ms backoff로 재실행하는 기존 정책을 통해 주소 준비 후 listener가 복구됐다.
 - diagd는 Tailscale 준비 상태를 직접 감지하지 않으며 launchd 재시도는 횟수 제한 없는 일반 자식 시작 복구다. listener 준비 전 resetreason marker를 소비하지 않는 현재 순서는 유지한다.
 - 이 기록은 운영에서 관찰된 동작이다. Windows BAT의 사용자 안내 개선은 후속 항목이며, 이번 문서 변경에서는 BAT 코드나 운영 서비스를 변경하지 않았다.
+
+
+## Reboot 요청 후 후속 명령 대기 정책
+
+- Windows 관리 클라이언트는 reboot 요청을 한 번만 전송하고, 응답 종료 또는 TCP EOF/socket 예외 이후 기존 연결에서 후속 명령을 보내지 않는다.
+- 요청 전송 후 기본 90초(허용 범위 60~120초)를 대기한 뒤 새 TCP 연결과 새 인증 세션으로 `GET_RESET_REASON`을 수행한다.
+- `RESET_REASON 1`만 reboot 완료 검증으로 인정한다. `RESET_REASON 0`이나 조회 실패는 미확정으로 취급한다. 재부팅 요청을 자동 반복하지 않는다.
+- 90초는 기본 대기값이며 부팅 및 네트워크 준비가 더 오래 걸릴 수 있으므로 조회 실패 시 추가 대기 후 조회할 수 있다.
