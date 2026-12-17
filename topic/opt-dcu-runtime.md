@@ -149,3 +149,12 @@ systemd (dcu.service)
 - 두 Windows 사본의 SHA-256이 서로 일치하고, 내장 PowerShell 구문 분석 오류가 0건임을 확인했다.
 - Ubuntu 운영은 읽기 전용으로 재확인했다. `dcu.service` active/enabled, `/opt/dcu/bin/launchd` 실행, TCP 47000 listener LISTEN, launchd/diagd/helper 배치와 권한이 유지되어 있었다.
 - 이 작업에서는 운영 Ubuntu 바이너리, 설정, 상태 파일, systemd unit을 변경하거나 서비스를 재시작하지 않았다. 실제 reboot도 재실행하지 않았다.
+
+
+## 2026-12-17 Windows 운영 BAT 재실행 및 Reset Reason 검증
+
+- 사용자의 명시적 요청에 따라 Windows Desktop 운영본 `diagd-reboot-authenticated.bat`를 실제 실행했다. 운영 대상과 TCP 47000을 입력하고 `REBOOT`를 명시적으로 확인했다.
+- BAT는 reboot 요청을 1회 전송한 뒤 기존 연결을 종료하고 90초 대기했으며, 새 TCP 연결 및 새 HMAC challenge-response 세션으로 Reset Reason을 조회했다.
+- BAT 출력은 `Ubuntu RESET_REASON 1`, `Reboot verified successfully.`였고 프로세스 종료 코드는 0, 전체 실행 시간은 약 133초였다.
+- 별도 DeskMCP SSH 검증에서 Ubuntu boot time이 `2026-12-17 11:56:16`, `dcu.service=active`, TCP 47000 LISTEN, 현재 부팅 journal의 `resetreason loaded: 1`, resetreason one-shot marker 부재를 확인했다. SSH 명령 종료 코드 0.
+- 결론: 실제 운영 reboot, BAT 후속 재접속/재인증, Reset Reason 1 확인 및 marker 소비까지 성공했다. 이 검증에서는 서버 바이너리·설정·서비스 파일을 변경하지 않았다.
