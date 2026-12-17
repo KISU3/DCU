@@ -1,0 +1,45 @@
+name: DCU Linux validation
+
+on:
+  push:
+    branches:
+      - main
+      - refactor/full-source-rewrite
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes build-essential cmake libssl-dev
+
+      - name: Configure and build launchd
+        run: |
+          cmake -S launchd -B build/launchd -DBUILD_TESTING=ON
+          cmake --build build/launchd --parallel
+
+      - name: Test launchd
+        run: ctest --test-dir build/launchd --output-on-failure
+
+      - name: Configure and build diagd
+        run: |
+          cmake -S diagd -B build/diagd \
+            -DBUILD_TESTING=ON \
+            -DDIAGD_OUTPUT_DIRECTORY="$GITHUB_WORKSPACE/build/bin" \
+            -DDIAGD_HELPER_PATH="$GITHUB_WORKSPACE/build/bin/dcu-diagd-reboot-helper" \
+            -DDIAGD_SECRET_FILE="$GITHUB_WORKSPACE/build/test/diagd.key" \
+            -DDIAGD_REPLAY_DIR="$GITHUB_WORKSPACE/build/test/replay" \
+            -DDIAGD_RESET_REASON_DIR="$GITHUB_WORKSPACE/build/test/resetreason" \
+            -DDIAGD_HELPER_ENABLE_REAL_REBOOT=OFF
+          cmake --build build/diagd --parallel
+
+      - name: Test diagd and privileged helper
+        run: sudo ctest --test-dir build/diagd --output-on-failure

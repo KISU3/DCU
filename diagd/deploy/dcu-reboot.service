@@ -1,0 +1,14 @@
+# LEGACY DCU-REBOOT-V1 alternative. Not used by the current DCU1 helper design; do not install or enable.
+[Unit]
+Description=DCU authenticated reboot request helper
+Documentation=https://github.com/KISU3/DCU
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl reboot --no-wall
+TimeoutStartSec=30
+StandardOutput=journal
+StandardError=journal

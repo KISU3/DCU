@@ -1,0 +1,37 @@
+[Unit]
+Description=DCU unified runtime (launchd and diagd)
+Documentation=https://github.com/KISU3/DCU
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dcu-diagd
+Group=dcu-diagd
+WorkingDirectory=/opt/dcu/bin
+ExecStart=/opt/dcu/bin/launchd
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10s
+KillMode=mixed
+UMask=0077
+EnvironmentFile=-/opt/dcu/config/diagd.env
+StandardOutput=journal
+StandardError=journal
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+NoNewPrivileges=no
+CapabilityBoundingSet=CAP_SYS_BOOT CAP_SETUID CAP_SETGID CAP_CHOWN
+AmbientCapabilities=
+ReadWritePaths=/opt/dcu/state
+
+[Install]
+WantedBy=multi-user.target
