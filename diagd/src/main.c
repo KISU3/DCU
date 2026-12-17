@@ -27,8 +27,6 @@ int main(int argc, char **argv) {
     struct sockaddr_in peer;
     socklen_t peer_length;
     int client_fd;
-    size_t event_index;
-    uint64_t expirations;
     int result = EXIT_FAILURE;
 
     if (argc == 2 && strcmp(argv[1], "--self-test") == 0) {
