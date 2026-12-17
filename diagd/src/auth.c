@@ -19,7 +19,7 @@ int helper_run_authenticated_action(const char *action) {
     int payload_len = -1;
     int valid = 0;
     int result = 2;
-    bool response_sent = false;
+    int response_sent = 0;
 
     if (load_secret(secret) < 0) {
         goto out;
@@ -79,7 +79,7 @@ int helper_run_authenticated_action(const char *action) {
     if (strcmp(action, "get_reset_reason") == 0) {
         puts("AUTH-OK");
         fflush(stdout);
-        response_sent = true;
+        response_sent = 1;
         result = 0;
         goto out;
     }
