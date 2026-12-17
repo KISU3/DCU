@@ -140,3 +140,12 @@ systemd (dcu.service)
 - Windows BAT 최종 출력은 `Ubuntu RESET_REASON 1`, `Reboot verified successfully.`였으며 종료 코드 0으로 완료됐다.
 - Ubuntu journal에서 `resetreason loaded: 1` 및 authenticated listener 시작을 확인했고, one-shot marker 파일은 소비 후 부재했다.
 - 실제 reboot 요청은 한 번만 전송됐으며 BAT의 90초 대기·새 연결·재인증·Reset Reason 검증 경로가 운영 환경에서 종단 간 성공했다. 운영 바이너리나 서비스 설정을 별도로 변경하지 않았다.
+
+
+## 2026-12-17 Windows reboot BAT 운영본 동기화
+
+- reboot 후 Reset Reason 검증은 Windows 관리 클라이언트의 동작이므로 Ubuntu의 launchd/diagd/helper 바이너리나 systemd unit 변경은 필요하지 않다. 서버 프로토콜 및 운영 런타임은 직전 실제 종단 간 테스트에서 이미 정상 동작을 확인했다.
+- GitHub main의 `diagd/tools/diagd-reboot.bat` 최신 내용을 Windows Desktop 운영 BAT와 Downloads 작업 트리의 BAT에 다시 기록해 동기화했다.
+- 두 Windows 사본의 SHA-256이 서로 일치하고, 내장 PowerShell 구문 분석 오류가 0건임을 확인했다.
+- Ubuntu 운영은 읽기 전용으로 재확인했다. `dcu.service` active/enabled, `/opt/dcu/bin/launchd` 실행, TCP 47000 listener LISTEN, launchd/diagd/helper 배치와 권한이 유지되어 있었다.
+- 이 작업에서는 운영 Ubuntu 바이너리, 설정, 상태 파일, systemd unit을 변경하거나 서비스를 재시작하지 않았다. 실제 reboot도 재실행하지 않았다.
