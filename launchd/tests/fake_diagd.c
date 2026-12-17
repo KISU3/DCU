@@ -10,16 +10,17 @@ static void on_signal(int sig) {
 
 int main(void) {
     struct sigaction action = {0};
+    struct timespec interval = {
+        .tv_sec = 0,
+        .tv_nsec = 100000000L
+    };
+
     action.sa_handler = on_signal;
     sigemptyset(&action.sa_mask);
     sigaction(SIGTERM, &action, NULL);
     sigaction(SIGINT, &action, NULL);
 
     while (!stopping) {
-        struct timespec interval = {
-            .tv_sec = 0,
-            .tv_nsec = 100000000L
-        };
         nanosleep(&interval, NULL);
     }
 
