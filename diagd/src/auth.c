@@ -87,19 +87,19 @@ int helper_run_authenticated_action(const char *action) {
 #ifndef DCU_ENABLE_REAL_REBOOT
     puts("DRY-RUN");
     fflush(stdout);
-    response_sent = true;
+    response_sent = 1;
     result = 0;
 #else
     if (write_reset_reason() < 0) {
         perror("resetreason write failed; reboot cancelled");
         puts("REBOOT-FAILED");
-        response_sent = true;
+        response_sent = 1;
         result = 3;
         goto out;
     }
     puts("REBOOTING");
     fflush(stdout);
-    response_sent = true;
+    response_sent = 1;
     sync();
     if (reboot(RB_AUTOBOOT) < 0) {
         puts("REBOOT-FAILED");
