@@ -37,83 +37,111 @@
 
 int load_secret(unsigned char out[32]) {
     struct stat st;
-    int fd = open(SECRET_FILE, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0) return -1;
-
-    if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_uid != 0 ||
-        (st.st_mode & 077) != 0 || st.st_size != 32) {
-        close(fd);
-        errno = EPERM;
-        return -1;
-    }
-
+    int fd = -1;
     size_t used = 0;
-    while (used < 32) {
-        ssize_t n = read(fd, out + used, 32 - used);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            close(fd);
-            return -1;
-        }
-        if (n == 0) {
-            close(fd);
-            errno = EIO;
-            return -1;
-        }
-        used += (size_t)n;
+    ssize_t count;
+    int result = -1;
+
+    fd = open(SECRET_FILE, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        goto out;
+    }
+    if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) ||
+        st.st_uid != 0 || (st.st_mode & 077) != 0 || st.st_size != 32) {
+        errno = EPERM;
+        goto out;
     }
 
-    close(fd);
-    return 0;
+    while (used < 32) {
+        count = read(fd, out + used, 32 - used);
+        if (count < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            goto out;
+        }
+        if (count == 0) {
+            errno = EIO;
+            goto out;
+        }
+        used += (size_t)count;
+    }
+    result = 0;
+
+out:
+    if (fd >= 0) {
+        close(fd);
+    }
+    return result;
 }
-
-
 
 void to_hex(const unsigned char *src, size_t len, char *dst) {
     static const char digits[] = "0123456789abcdef";
-    for (size_t i = 0; i < len; ++i) {
-        dst[i * 2] = digits[src[i] >> 4];
-        dst[i * 2 + 1] = digits[src[i] & 0x0f];
+    size_t index;
+
+    for (index = 0; index < len; ++index) {
+        dst[index * 2] = digits[src[index] >> 4];
+        dst[index * 2 + 1] = digits[src[index] & 0x0f];
     }
     dst[len * 2] = '\0';
 }
 
+static int hex_nibble(char character) {
+    int result = -1;
 
+    if (character >= '0' && character <= '9') {
+        result = character - '0';
+    } else if (character >= 'a' && character <= 'f') {
+        result = character - 'a' + 10;
+    }
 
-static int hex_nibble(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    return -1;
+    return result;
 }
-
-
 
 int from_hex_32(const char *src, unsigned char dst[32]) {
-    if (strlen(src) != 64) return -1;
-    for (size_t i = 0; i < 32; ++i) {
-        int hi = hex_nibble(src[i * 2]);
-        int lo = hex_nibble(src[i * 2 + 1]);
-        if (hi < 0 || lo < 0) return -1;
-        dst[i] = (unsigned char)((hi << 4) | lo);
+    size_t index;
+    int high;
+    int low;
+    int result = -1;
+
+    if (strlen(src) != 64) {
+        goto out;
     }
-    return 0;
+    for (index = 0; index < 32; ++index) {
+        high = hex_nibble(src[index * 2]);
+        low = hex_nibble(src[index * 2 + 1]);
+        if (high < 0 || low < 0) {
+            goto out;
+        }
+        dst[index] = (unsigned char)((high << 4) | low);
+    }
+    result = 0;
+
+out:
+    return result;
 }
 
-
-
 int write_all(int fd, const char *data, size_t len) {
+    ssize_t written;
+    int result = -1;
+
     while (len > 0) {
-        ssize_t n = write(fd, data, len);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            return -1;
+        written = write(fd, data, len);
+        if (written < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            goto out;
         }
-        if (n == 0) {
+        if (written == 0) {
             errno = EIO;
-            return -1;
+            goto out;
         }
-        data += n;
-        len -= (size_t)n;
+        data += written;
+        len -= (size_t)written;
     }
-    return 0;
+    result = 0;
+
+out:
+    return result;
 }
